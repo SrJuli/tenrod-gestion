@@ -282,10 +282,36 @@ function receiptForm(client){
   <label style="grid-column:1/-1">Observaciones<textarea name="observaciones"></textarea></label>
   <div style="grid-column:1/-1;display:flex;justify-content:flex-end"><button class="primary">Guardar cobro e imputar</button></div><div id="receiptError" class="error" style="grid-column:1/-1"></div></form></div>`;
   document.body.appendChild(wrap);wrap.querySelector('.modal-close').onclick=()=>wrap.remove();
-  wrap.querySelector('#receiptForm').onsubmit=async e=>{e.preventDefault();const f=new FormData(e.target);const payload={cliente_id:client.id,fecha:f.get('fecha'),importe:Number(f.get('importe')),medio:f.get('medio')||null,referencia:f.get('referencia')||null,observaciones:f.get('observaciones')||null};
-    const {data,error}=await db.from('cobros').insert(payload).select('id').single();if(error){wrap.querySelector('#receiptError').textContent=error.message;return;}
-    const {error:rpcError}=await db.rpc('aplicar_cobro_fifo',{p_cobro_id:data.id});if(rpcError){wrap.querySelector('#receiptError').textContent='El cobro se guardó, pero no se pudo imputar: '+rpcError.message+' Ejecutá primero el SQL de actualización.';return;}
-    wrap.remove();await showClientAccount(client.id);};
+  wrap.querySelector('#receiptForm').onsubmit=async e=>{
+    e.preventDefault();
+    const errorBox=wrap.querySelector('#receiptError');
+    const submitButton=e.submitter||wrap.querySelector('button[type="submit"],button.primary');
+    if(submitButton)submitButton.disabled=true;
+    try{
+      const {data:{user},error:userError}=await db.auth.getUser();
+      if(userError)throw userError;
+      if(!user?.id)throw new Error('Tu sesión no está activa. Cerrá sesión e ingresá nuevamente.');
+      const f=new FormData(e.target);
+      const payload={
+        cliente_id:client.id,
+        fecha:f.get('fecha'),
+        importe:Number(f.get('importe')),
+        medio:f.get('medio')||null,
+        referencia:f.get('referencia')||null,
+        observaciones:f.get('observaciones')||null,
+        usuario_id:user.id
+      };
+      const {data,error}=await db.from('cobros').insert(payload).select('id').single();
+      if(error)throw error;
+      const {error:rpcError}=await db.rpc('aplicar_cobro_fifo',{p_cobro_id:data.id});
+      if(rpcError)throw new Error('El cobro se guardó, pero no se pudo imputar: '+rpcError.message);
+      wrap.remove();
+      await showClientAccount(client.id);
+    }catch(err){
+      errorBox.textContent=err.message||'No se pudo guardar el cobro.';
+      if(submitButton)submitButton.disabled=false;
+    }
+  };
 }
 async function renderReports(){
   pageShell('Informes de cobranzas','Reportes separados: uno interno para vos y otro individual para compartir.',
