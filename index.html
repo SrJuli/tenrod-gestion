@@ -162,6 +162,7 @@ async function openPage(page){
   if(page==='inicio'){loadDashboard();return;}
   if(page==='clientes'){await renderClients();return;}
   if(page==='informes'){await renderReports();return;}
+  if(page==='ventas'){await renderSales();return;}
   $('pageContent').innerHTML=`<div class="welcome"><div><h1>${pageNames[page]||page}</h1><p>Esta sección se habilitará en una próxima etapa.</p></div></div><div class="placeholder"><h2>Próximamente</h2><p>Vamos a conectar esta sección con tus operaciones.</p><button class="primary" id="backHome">Volver al inicio</button></div>`;
   $('backHome').addEventListener('click',()=>openPage('inicio'));
 }
@@ -196,6 +197,53 @@ function clientForm(c={}){
     const q=c.id?db.from('clientes').update(payload).eq('id',c.id):db.from('clientes').insert(payload);
     const {error}=await q;if(error){wrap.querySelector('#clientFormError').textContent=error.message;return;}close();await renderClients();};
 }
+async function renderSales(){
+  pageShell('Ventas','Registrá facturas, remitos y otros comprobantes para actualizar la cuenta corriente.',
+  `<div class="client-toolbar"><input id="salesSearch" placeholder="Buscar por cliente, tipo o número de comprobante"><button class="primary" id="newSale">+ Nueva venta</button></div><div id="salesArea"><div class="empty">Cargando comprobantes...</div></div>`);
+  $('newSale').onclick=()=>saleForm();
+  $('salesSearch').oninput=()=>drawSalesRows($('salesSearch').value);
+  try{
+    const [{data:sales,error:e1},{data:clients,error:e2}]=await Promise.all([
+      db.from('ventas').select('*').order('fecha',{ascending:false}),
+      db.from('clientes').select('id,nombre').order('nombre')
+    ]);
+    if(e1)throw e1;if(e2)throw e2;
+    salesCache=sales||[];clientsCache=clients||[];drawSalesRows('');
+  }catch(e){showError('salesArea',e);}
+}
+let salesCache=[];
+function drawSalesRows(filter){
+  const f=(filter||'').toLowerCase();
+  const clientName=id=>clientsCache.find(c=>c.id===id)?.nombre||'Cliente';
+  const rows=salesCache.filter(s=>[clientName(s.cliente_id),s.tipo_documento,s.numero_documento,s.descripcion].some(x=>String(x||'').toLowerCase().includes(f)));
+  $('salesArea').innerHTML=rows.length?`<div class="table-wrap"><table class="data-table"><thead><tr><th>Fecha</th><th>Cliente</th><th>Tipo</th><th>Número</th><th>Vencimiento</th><th>Importe</th><th>Estado</th><th></th></tr></thead><tbody>${rows.map(s=>`<tr><td>${dateAR(s.fecha)}</td><td><b>${esc(clientName(s.cliente_id))}</b></td><td>${esc(s.tipo_documento||'—')}</td><td>${esc(s.numero_documento||'—')}</td><td>${dateAR(s.vencimiento)}</td><td>${money(s.total)}</td><td>${esc(s.estado||'Pendiente')}</td><td><button class="action-btn" data-sale-client="${s.cliente_id}">Cuenta</button></td></tr>`).join('')}</tbody></table></div>`:`<div class="empty"><b>No hay comprobantes cargados</b>Usá “Nueva venta” para registrar la primera factura o remito.</div>`;
+  $('salesArea').querySelectorAll('[data-sale-client]').forEach(b=>b.onclick=()=>showClientAccount(b.dataset.saleClient));
+}
+async function saleForm(){
+  if(!clientsCache.length){try{const {data,error}=await db.from('clientes').select('id,nombre').order('nombre');if(error)throw error;clientsCache=data||[];}catch(e){alert('No se pudieron cargar los clientes: '+e.message);return;}}
+  if(!clientsCache.length){alert('Primero tenés que cargar un cliente en la sección Clientes.');return;}
+  const today=new Date().toISOString().slice(0,10);
+  const wrap=document.createElement('div');wrap.className='modal-back';wrap.innerHTML=`<div class="modal-card"><div class="modal-head"><h2>Nueva venta / comprobante</h2><button class="modal-close" type="button">Cerrar</button></div><form id="saleForm" class="form-grid">
+  <label style="grid-column:1/-1">Cliente *<select name="cliente_id" required><option value="">Seleccionar cliente...</option>${clientsCache.map(c=>`<option value="${c.id}">${esc(c.nombre)}</option>`).join('')}</select></label>
+  <label>Tipo de comprobante *<select name="tipo_documento" required><option value="Factura A">Factura A</option><option value="Factura B">Factura B</option><option value="Factura C">Factura C</option><option value="Remito">Remito</option><option value="Nota de débito">Nota de débito</option><option value="Otro">Otro</option></select></label>
+  <label>Número de comprobante *<input name="numero_documento" required maxlength="80" placeholder="Ej. 0001-00001234"></label>
+  <label>Fecha *<input type="date" name="fecha" required value="${today}"></label>
+  <label>Vencimiento<input type="date" name="vencimiento"></label>
+  <label>Importe total *<input type="number" name="total" min="0.01" step="0.01" required placeholder="0,00"></label>
+  <label>Estado<select name="estado"><option value="Pendiente">Pendiente</option><option value="Pagado">Pagado</option><option value="Anulado">Anulado</option></select></label>
+  <label style="grid-column:1/-1">Descripción<textarea name="descripcion" placeholder="Detalle del comprobante"></textarea></label>
+  <label style="grid-column:1/-1">Observaciones<textarea name="observaciones"></textarea></label>
+  <div style="grid-column:1/-1;display:flex;justify-content:flex-end;gap:8px"><button type="button" class="action-btn cancel">Cancelar</button><button class="primary" type="submit">Guardar comprobante</button></div><div id="saleFormError" class="error" style="grid-column:1/-1"></div></form></div>`;
+  document.body.appendChild(wrap);const close=()=>wrap.remove();wrap.querySelector('.modal-close').onclick=close;wrap.querySelector('.cancel').onclick=close;
+  wrap.querySelector('#saleForm').onsubmit=async e=>{
+    e.preventDefault();const f=new FormData(e.target);const {data:{user}}=await db.auth.getUser();
+    const payload={cliente_id:f.get('cliente_id'),tipo_documento:f.get('tipo_documento'),numero_documento:f.get('numero_documento').trim(),fecha:f.get('fecha'),vencimiento:f.get('vencimiento')||null,descripcion:f.get('descripcion').trim()||null,total:Number(f.get('total')),estado:f.get('estado'),observaciones:f.get('observaciones').trim()||null,usuario_id:user?.id||null};
+    const {error}=await db.from('ventas').insert(payload);
+    if(error){wrap.querySelector('#saleFormError').textContent='No se pudo guardar: '+error.message;return;}
+    close();await renderSales();await loadDashboard();
+  };
+}
+
 async function loadClientLedger(id){
   const [{data:client,error:e1},{data:sales,error:e2},{data:receipts,error:e3},{data:alloc,error:e4}]=await Promise.all([
     db.from('clientes').select('*').eq('id',id).single(),
