@@ -326,10 +326,54 @@ function pdfDoc(title){
   const d=new window.jspdf.jsPDF({unit:'mm',format:'a4'});d.setFont('helvetica','bold');d.setFontSize(16);d.text(title,14,16);d.setFont('helvetica','normal');d.setFontSize(9);d.text('TEN ROD Gestión · '+new Date().toLocaleDateString('es-AR'),14,22);return d;
 }
 function generateClientPDF(L){
-  const d=pdfDoc('Estado de cuenta');d.setFontSize(11);d.text('Cliente: '+(L.client.nombre||''),14,32);d.setFontSize(9);d.text('CUIT: '+(L.client.cuit||'—'),14,38);
-  const rows=L.saleRows.map(s=>[dateAR(s.fecha),s.tipo_documento||'',s.numero_documento||'',money(s.total),money(s.pagado),money(s.saldo)]);
-  d.autoTable({startY:44,head:[['Fecha','Tipo','Número','Importe','Pagado','Saldo']],body:rows,styles:{fontSize:8},headStyles:{fillColor:[34,51,79]}});
-  const y=d.lastAutoTable.finalY+9;d.setFont('helvetica','bold');d.text('Saldo pendiente: '+money(L.balance),14,y);d.setFont('helvetica','normal');d.text('Pagos recibidos: '+money(L.totalPaid),14,y+6);d.save('estado-cuenta-'+(L.client.nombre||'cliente').toLowerCase().replace(/[^a-z0-9]+/g,'-')+'.pdf');
+  const d=pdfDoc('Estado de cuenta');
+  d.setFontSize(11);d.text('Cliente: '+(L.client.nombre||''),14,32);
+  d.setFontSize(9);d.text('CUIT: '+(L.client.cuit||'—'),14,38);
+  d.text('Teléfono: '+(L.client.telefono||'—'),14,43);
+
+  const rows=L.saleRows.map(s=>[
+    dateAR(s.fecha),
+    s.tipo_documento==='factura'?'Factura':s.tipo_documento==='remito'?'Remito':(s.tipo_documento||'—'),
+    s.numero_documento||'—',
+    money(s.total),
+    money(s.pagado),
+    money(s.saldo)
+  ]);
+  d.autoTable({
+    startY:49,
+    head:[['Fecha','Tipo','Número','Importe','Pagado','Saldo']],
+    body:rows.length?rows:[['—','—','Sin comprobantes','—','—','—']],
+    styles:{fontSize:8,cellPadding:2.5},
+    headStyles:{fillColor:[34,51,79]},
+    margin:{left:14,right:14}
+  });
+
+  let y=d.lastAutoTable.finalY+10;
+  d.setFont('helvetica','bold');d.setFontSize(11);
+  d.text('Pagos recibidos',14,y);
+  y+=3;
+  const paymentRows=(L.receipts||[]).map(r=>[
+    dateAR(r.fecha),
+    r.medio||'—',
+    r.referencia||'—',
+    money(r.importe)
+  ]);
+  d.autoTable({
+    startY:y,
+    head:[['Fecha','Medio de pago','Referencia','Importe']],
+    body:paymentRows.length?paymentRows:[['—','Sin pagos registrados','—',money(0)]],
+    styles:{fontSize:8,cellPadding:2.5},
+    headStyles:{fillColor:[34,51,79]},
+    margin:{left:14,right:14}
+  });
+
+  y=d.lastAutoTable.finalY+10;
+  if(y>270){d.addPage();y=22;}
+  d.setFont('helvetica','bold');d.setFontSize(11);
+  d.text('Saldo pendiente: '+money(L.balance),14,y);
+  d.setFont('helvetica','normal');
+  d.text('Total de pagos recibidos: '+money(L.totalPaid),14,y+7);
+  d.save('estado-cuenta-'+(L.client.nombre||'cliente').toLowerCase().replace(/[^a-z0-9]+/g,'-')+'.pdf');
 }
 async function generateGeneralPDF(){
   const msg=$('reportMessage');msg.textContent='Preparando reporte...';
