@@ -202,6 +202,7 @@ function clientForm(c={}){
 
 let suppliersCache=[];
 let purchasesCache=[];
+let activeSupplierId=null;
 async function renderSuppliers(){
   pageShell('Proveedores','Administrá los datos de tus proveedores.',
   `<div class="client-toolbar"><input id="supplierSearch" placeholder="Buscar por nombre, CUIT o teléfono"><button class="primary" id="newSupplier">+ Nuevo proveedor</button></div><div id="supplierArea"><div class="empty">Cargando proveedores...</div></div>`);
@@ -216,7 +217,8 @@ async function renderSuppliers(){
 function drawSupplierRows(filter){
   const f=(filter||'').toLowerCase();
   const rows=suppliersCache.filter(p=>[p.nombre,p.cuit,p.telefono,p.email].some(x=>String(x||'').toLowerCase().includes(f)));
-  $('supplierArea').innerHTML=rows.length?`<div class="table-wrap"><table class="data-table"><thead><tr><th>Proveedor</th><th>CUIT</th><th>Teléfono</th><th>Correo</th><th>Estado</th><th></th></tr></thead><tbody>${rows.map(p=>`<tr><td><b>${esc(p.nombre)}</b></td><td>${esc(p.cuit||'—')}</td><td>${esc(p.telefono||'—')}</td><td>${esc(p.email||'—')}</td><td>${p.activo===false?'Inactivo':'Activo'}</td><td><button class="action-btn" data-edit-supplier="${p.id}">Editar</button></td></tr>`).join('')}</tbody></table></div>`:`<div class="empty"><b>No hay proveedores cargados</b>Agregá el primero con “Nuevo proveedor”.</div>`;
+  $('supplierArea').innerHTML=rows.length?`<div class="table-wrap"><table class="data-table"><thead><tr><th>Proveedor</th><th>CUIT</th><th>Teléfono</th><th>Correo</th><th>Estado</th><th></th></tr></thead><tbody>${rows.map(p=>`<tr><td><b>${esc(p.nombre)}</b></td><td>${esc(p.cuit||'—')}</td><td>${esc(p.telefono||'—')}</td><td>${esc(p.email||'—')}</td><td>${p.activo===false?'Inactivo':'Activo'}</td><td><button class="action-btn" data-supplier-account="${p.id}">Cuenta corriente</button><button class="action-btn" data-edit-supplier="${p.id}">Editar</button></td></tr>`).join('')}</tbody></table></div>`:`<div class="empty"><b>No hay proveedores cargados</b>Agregá el primero con “Nuevo proveedor”.</div>`;
+  $('supplierArea').querySelectorAll('[data-supplier-account]').forEach(b=>b.onclick=()=>showSupplierAccount(b.dataset.supplierAccount));
   $('supplierArea').querySelectorAll('[data-edit-supplier]').forEach(b=>b.onclick=()=>supplierForm(suppliersCache.find(p=>p.id===b.dataset.editSupplier)));
 }
 function supplierForm(p={}){
@@ -241,6 +243,88 @@ function supplierForm(p={}){
     close();await renderSuppliers();
   };
 }
+
+async function loadSupplierLedger(id){
+  const [{data:provider,error:e1},{data:purchases,error:e2},{data:payments,error:e3},{data:allocations,error:e4}]=await Promise.all([
+    db.from('proveedores').select('*').eq('id',id).single(),
+    db.from('compras').select('*').eq('proveedor_id',id).order('fecha',{ascending:true}),
+    db.from('pagos_proveedores').select('*').eq('proveedor_id',id).order('fecha',{ascending:true}),
+    db.from('imputaciones_pagos_proveedores').select('*')
+  ]);
+  if(e1||e2||e3||e4)throw e1||e2||e3||e4;
+  const paidByPurchase={};
+  (allocations||[]).forEach(a=>{paidByPurchase[a.compra_id]=(paidByPurchase[a.compra_id]||0)+Number(a.importe||0);});
+  const purchaseRows=(purchases||[]).map(c=>({...c,pagado:paidByPurchase[c.id]||0,saldo:Math.max(0,Number(c.total||0)-(paidByPurchase[c.id]||0))}));
+  const totalPurchases=purchaseRows.filter(c=>c.estado!=='Anulado').reduce((a,c)=>a+Number(c.total||0),0);
+  const totalPaid=(payments||[]).reduce((a,p)=>a+Number(p.importe||0),0);
+  const balance=purchaseRows.filter(c=>c.estado!=='Anulado').reduce((a,c)=>a+c.saldo,0);
+  return {provider,purchaseRows,payments:payments||[],totalPurchases,totalPaid,balance};
+}
+async function showSupplierAccount(id){
+  activeSupplierId=id;
+  pageShell('Cuenta corriente','Detalle de compras y pagos del proveedor.',`<div id="supplierLedgerArea"><div class="empty">Cargando cuenta corriente...</div></div>`);
+  try{
+    const L=await loadSupplierLedger(id);
+    $('supplierLedgerArea').innerHTML=`<div class="panel"><div class="panel-head"><div><h2>${esc(L.provider.nombre)}</h2><span class="muted">CUIT: ${esc(L.provider.cuit||'—')} · Tel: ${esc(L.provider.telefono||'—')}</span></div><button class="action-btn" id="backSuppliers">← Proveedores</button></div>
+    <div class="detail-grid"><div class="detail-box"><small>Total compras</small><b>${money(L.totalPurchases)}</b></div><div class="detail-box"><small>Total pagado</small><b>${money(L.totalPaid)}</b></div><div class="detail-box"><small>Saldo pendiente</small><b>${money(L.balance)}</b></div></div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin:12px 0"><button class="primary" id="addSupplierPayment">Registrar pago</button><button class="action-btn" id="supplierPDF">Generar estado de cuenta PDF</button></div>
+    <h3>Comprobantes de compra</h3><div class="table-wrap"><table class="data-table"><thead><tr><th>Fecha</th><th>Tipo</th><th>Número</th><th>Importe</th><th>Pagado</th><th>Saldo</th></tr></thead><tbody>${L.purchaseRows.map(c=>`<tr><td>${dateAR(c.fecha)}</td><td>${esc(c.tipo_documento||'—')}</td><td>${esc(c.numero_documento||'—')}</td><td>${money(c.total)}</td><td>${money(c.pagado)}</td><td><b>${money(c.saldo)}</b></td></tr>`).join('')||'<tr><td colspan="6">Sin compras cargadas.</td></tr>'}</tbody></table></div>
+    <h3 style="margin-top:22px">Pagos realizados</h3><div class="table-wrap"><table class="data-table"><thead><tr><th>Fecha</th><th>Medio</th><th>Referencia</th><th>Importe</th></tr></thead><tbody>${L.payments.map(p=>`<tr><td>${dateAR(p.fecha)}</td><td>${esc(p.medio||'—')}</td><td>${esc(p.referencia||'—')}</td><td>${money(p.importe)}</td></tr>`).join('')||'<tr><td colspan="4">Sin pagos registrados.</td></tr>'}</tbody></table></div>
+    <p class="inline-note">Los pagos se imputan automáticamente a las compras más antiguas primero. Los excedentes quedan como saldo a favor sin imputar.</p></div>`;
+    $('backSuppliers').onclick=()=>renderSuppliers();
+    $('addSupplierPayment').onclick=()=>supplierPaymentForm(L.provider);
+    $('supplierPDF').onclick=()=>generateSupplierPDF(L);
+  }catch(e){showError('supplierLedgerArea',e);}
+}
+function supplierPaymentForm(provider){
+  const wrap=document.createElement('div');wrap.className='modal-back';
+  wrap.innerHTML=`<div class="modal-card"><div class="modal-head"><h2>Registrar pago · ${esc(provider.nombre)}</h2><button class="modal-close" type="button">Cerrar</button></div><form id="supplierPaymentForm" class="form-grid">
+  <label>Fecha *<input type="date" name="fecha" required value="${new Date().toISOString().slice(0,10)}"></label>
+  <label>Importe *<input type="number" name="importe" min="0.01" step="0.01" required></label>
+  <label>Medio de pago<input name="medio" placeholder="Efectivo, transferencia..."></label>
+  <label>Referencia<input name="referencia"></label>
+  <label style="grid-column:1/-1">Observaciones<textarea name="observaciones"></textarea></label>
+  <div style="grid-column:1/-1;display:flex;justify-content:flex-end;gap:8px"><button type="button" class="action-btn cancel">Cancelar</button><button class="primary" type="submit">Guardar pago e imputar</button></div><div id="supplierPaymentError" class="error" style="grid-column:1/-1"></div></form></div>`;
+  document.body.appendChild(wrap);const close=()=>wrap.remove();wrap.querySelector('.modal-close').onclick=close;wrap.querySelector('.cancel').onclick=close;
+  wrap.querySelector('#supplierPaymentForm').onsubmit=async e=>{
+    e.preventDefault();
+    const errorBox=wrap.querySelector('#supplierPaymentError');
+    const submitButton=e.submitter||wrap.querySelector('button[type="submit"]');
+    if(submitButton)submitButton.disabled=true;
+    try{
+      const {data:{user},error:userError}=await db.auth.getUser();
+      if(userError)throw userError;
+      if(!user?.id)throw new Error('Tu sesión no está activa. Cerrá sesión e ingresá nuevamente.');
+      const f=new FormData(e.target);
+      const payload={proveedor_id:provider.id,fecha:f.get('fecha'),importe:Number(f.get('importe')),medio:f.get('medio')||null,referencia:f.get('referencia')||null,observaciones:f.get('observaciones')||null,usuario_id:user.id};
+      const {data,error}=await db.from('pagos_proveedores').insert(payload).select('id').single();
+      if(error)throw error;
+      const {error:rpcError}=await db.rpc('aplicar_pago_proveedor_fifo',{p_pago_proveedor_id:data.id});
+      if(rpcError)throw new Error('El pago se guardó, pero no se pudo imputar automáticamente: '+rpcError.message+'. No vuelvas a cargarlo; avisame para corregir la imputación.');
+      close();await showSupplierAccount(provider.id);
+    }catch(err){
+      errorBox.textContent=err.message||'No se pudo guardar el pago.';
+      if(submitButton)submitButton.disabled=false;
+    }
+  };
+}
+function generateSupplierPDF(L){
+  const d=pdfDoc('Estado de cuenta de proveedor');
+  d.setFontSize(11);d.text('Proveedor: '+(L.provider.nombre||''),14,32);
+  d.setFontSize(9);d.text('CUIT: '+(L.provider.cuit||'—'),14,38);
+  d.text('Teléfono: '+(L.provider.telefono||'—'),14,43);
+  const rows=L.purchaseRows.map(c=>[dateAR(c.fecha),c.tipo_documento||'—',c.numero_documento||'—',money(c.total),money(c.pagado),money(c.saldo)]);
+  d.autoTable({startY:49,head:[['Fecha','Tipo','Número','Importe','Pagado','Saldo']],body:rows.length?rows:[['—','—','Sin compras','—','—','—']],styles:{fontSize:8,cellPadding:2.5},headStyles:{fillColor:[34,51,79]},margin:{left:14,right:14}});
+  let y=d.lastAutoTable.finalY+10;
+  d.setFont('helvetica','bold');d.setFontSize(11);d.text('Pagos realizados',14,y);y+=3;
+  const paymentRows=L.payments.map(p=>[dateAR(p.fecha),p.medio||'—',p.referencia||'—',money(p.importe)]);
+  d.autoTable({startY:y,head:[['Fecha','Medio de pago','Referencia','Importe']],body:paymentRows.length?paymentRows:[['—','Sin pagos registrados','—',money(0)]],styles:{fontSize:8,cellPadding:2.5},headStyles:{fillColor:[34,51,79]},margin:{left:14,right:14}});
+  y=d.lastAutoTable.finalY+10;if(y>270){d.addPage();y=22;}
+  d.setFont('helvetica','bold');d.setFontSize(11);d.text('Saldo pendiente: '+money(L.balance),14,y);
+  d.setFont('helvetica','normal');d.text('Total de pagos realizados: '+money(L.totalPaid),14,y+7);
+  d.save('estado-cuenta-proveedor-'+(L.provider.nombre||'proveedor').toLowerCase().replace(/[^a-z0-9]+/g,'-')+'.pdf');
+}
+
 async function renderPurchases(){
   pageShell('Compras','Registrá facturas y remitos recibidos de tus proveedores.',
   `<div class="client-toolbar"><input id="purchaseSearch" placeholder="Buscar por proveedor, tipo o número"><button class="primary" id="newPurchase">+ Nueva compra</button></div><div id="purchaseArea"><div class="empty">Cargando compras...</div></div>`);
