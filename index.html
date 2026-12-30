@@ -495,12 +495,66 @@ function receiptForm(client){
 }
 async function renderReports(){
   pageShell('Informes de cobranzas','Reportes separados: uno interno para vos y otro individual para compartir.',
-  `<div class="section-grid"><section class="panel"><h2>Reporte general · Solo administrador</h2><p class="muted">Todos los clientes con saldo pendiente, comprobante por comprobante y total general.</p><button class="primary" id="generalPDF">Generar PDF general</button></section><section class="panel"><h2>Estado de cuenta individual</h2><p class="muted">Elegí un cliente para generar únicamente su estado de cuenta.</p><select id="reportClient" style="width:100%;padding:11px;border:1px solid var(--line);border-radius:8px;margin:8px 0"><option value="">Seleccionar cliente...</option></select><button class="primary" id="individualPDF">Generar PDF individual</button></section></div><div id="reportMessage" class="inline-note"></div>`);
+  `<div class="section-grid"><section class="panel"><h2>Reporte general · Solo administrador</h2><p class="muted">Todos los clientes con saldo pendiente, comprobante por comprobante y total general.</p><button class="primary" id="generalPDF">Generar PDF general</button></section><section class="panel"><h2>Estado de cuenta individual</h2><p class="muted">Elegí un cliente para generar únicamente su estado de cuenta.</p><select id="reportClient" style="width:100%;padding:11px;border:1px solid var(--line);border-radius:8px;margin:8px 0"><option value="">Seleccionar cliente...</option></select><button class="primary" id="individualPDF">Generar PDF individual</button></section></div><section class="panel" style="margin-top:16px"><h2>Reporte general de deudas con proveedores · Solo administrador</h2><p class="muted">Todos los proveedores con saldo pendiente, compra por compra y total general adeudado.</p><button class="primary" id="supplierGeneralPDF">Generar PDF general de proveedores</button></section><div id="reportMessage" class="inline-note"></div>`);
   try{const {data,error}=await db.from('clientes').select('id,nombre').order('nombre');if(error)throw error;clientsCache=data||[];$('reportClient').innerHTML='<option value="">Seleccionar cliente...</option>'+clientsCache.map(c=>`<option value="${c.id}">${esc(c.nombre)}</option>`).join('');}
   catch(e){$('reportMessage').textContent=e.message;}
   $('generalPDF').onclick=generateGeneralPDF;
   $('individualPDF').onclick=async()=>{const id=$('reportClient').value;if(!id){$('reportMessage').textContent='Seleccioná un cliente.';return;}try{generateClientPDF(await loadClientLedger(id));}catch(e){$('reportMessage').textContent=e.message;}};
+  $('supplierGeneralPDF').onclick=generateSupplierGeneralPDF;
 }
+async function generateSupplierGeneralPDF(){
+  const msg=$('reportMessage');msg.textContent='Preparando reporte de deudas con proveedores...';
+  try{
+    const {data:providers,error:e1}=await db.from('proveedores').select('*').order('nombre');
+    if(e1)throw e1;
+    const {data:purchases,error:e2}=await db.from('compras').select('*').order('fecha',{ascending:true});
+    if(e2)throw e2;
+    const {data:allocations,error:e3}=await db.from('imputaciones_pagos_proveedores').select('*');
+    if(e3)throw e3;
+    const paid={};
+    (allocations||[]).forEach(a=>{paid[a.compra_id]=(paid[a.compra_id]||0)+Number(a.importe||0);});
+    const d=pdfDoc('Reporte general de deudas con proveedores');
+    let y=30,total=0,count=0;
+    for(const p of providers||[]){
+      const rows=(purchases||[])
+        .filter(c=>c.proveedor_id===p.id&&c.estado!=='Anulado')
+        .map(c=>({...c,pagado:paid[c.id]||0,saldo:Math.max(0,Number(c.total||0)-(paid[c.id]||0))}))
+        .filter(c=>c.saldo>0);
+      if(!rows.length)continue;
+      count++;
+      const subtotal=rows.reduce((sum,c)=>sum+c.saldo,0);
+      total+=subtotal;
+      if(y>255){d.addPage();y=18;}
+      d.setFont('helvetica','bold');d.setFontSize(10);
+      d.text((p.nombre||'Proveedor')+' · Pendiente '+money(subtotal),14,y);
+      y+=3;
+      d.autoTable({
+        startY:y,
+        head:[['Fecha','Tipo','Número','Importe original','Pagado','Saldo pendiente']],
+        body:rows.map(c=>[dateAR(c.fecha),c.tipo_documento||'—',c.numero_documento||'—',money(c.total),money(c.pagado),money(c.saldo)]),
+        styles:{fontSize:7,cellPadding:2},
+        headStyles:{fillColor:[34,51,79]},
+        margin:{left:14,right:14}
+      });
+      y=d.lastAutoTable.finalY+8;
+    }
+    if(!count){
+      d.setFontSize(11);
+      d.text('No hay proveedores con saldo pendiente.',14,35);
+    }else{
+      if(y>265){d.addPage();y=20;}
+      d.setFont('helvetica','bold');d.setFontSize(12);
+      d.text('TOTAL GENERAL ADEUDADO: '+money(total),14,y);
+    }
+    d.save('reporte-general-deudas-proveedores.pdf');
+    msg.textContent=count
+      ? 'PDF general de proveedores generado. Es un reporte interno.'
+      : 'PDF generado: no hay proveedores con saldo pendiente.';
+  }catch(e){
+    msg.textContent='No se pudo generar el reporte de proveedores: '+e.message;
+  }
+}
+
 function pdfDoc(title){
   if(!window.jspdf?.jsPDF)throw new Error('No se pudo cargar el generador de PDF. Revisá la conexión a internet.');
   const d=new window.jspdf.jsPDF({unit:'mm',format:'a4'});d.setFont('helvetica','bold');d.setFontSize(16);d.text(title,14,16);d.setFont('helvetica','normal');d.setFontSize(9);d.text('TEN ROD Gestión · '+new Date().toLocaleDateString('es-AR'),14,22);return d;
