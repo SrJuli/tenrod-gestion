@@ -169,7 +169,7 @@ async function openPage(page){
   if(page==='informes'){await renderReports();return;}
   if(page==='ventas'){await renderSales();return;}
   if(page==='gastos'){await renderExpenses();return;}
-  if(page==='caja'){await renderBalancePage();return;}
+  if(page==='caja'){await renderCashPage();return;}
   $('pageContent').innerHTML=`<div class="welcome"><div><h1>${pageNames[page]||page}</h1><p>Esta sección se habilitará en una próxima etapa.</p></div></div><div class="placeholder"><h2>Próximamente</h2><p>Vamos a conectar esta sección con tus operaciones.</p><button class="primary" id="backHome">Volver al inicio</button></div>`;
   $('backHome').addEventListener('click',()=>openPage('inicio'));
 }
@@ -319,6 +319,7 @@ function supplierPaymentForm(provider){
   <label>Fecha *<input type="date" name="fecha" required value="${new Date().toISOString().slice(0,10)}"></label>
   <label>Importe *<input type="number" name="importe" min="0.01" step="0.01" required></label>
   <label>Medio de pago<input name="medio" placeholder="Efectivo, transferencia..."></label>
+  <label>Cuenta de salida *<select name="cuenta" required><option value="Efectivo">Efectivo</option><option value="Bancos">Bancos</option></select></label>
   <label>Referencia<input name="referencia"></label>
   <label style="grid-column:1/-1">Observaciones<textarea name="observaciones"></textarea></label>
   <div style="grid-column:1/-1;display:flex;justify-content:flex-end;gap:8px"><button type="button" class="action-btn cancel">Cancelar</button><button class="primary" type="submit">Guardar pago e imputar</button></div><div id="supplierPaymentError" class="error" style="grid-column:1/-1"></div></form></div>`;
@@ -333,7 +334,7 @@ function supplierPaymentForm(provider){
       if(userError)throw userError;
       if(!user?.id)throw new Error('Tu sesión no está activa. Cerrá sesión e ingresá nuevamente.');
       const f=new FormData(e.target);
-      const payload={proveedor_id:provider.id,fecha:f.get('fecha'),importe:Number(f.get('importe')),medio:f.get('medio')||null,referencia:f.get('referencia')||null,observaciones:f.get('observaciones')||null,usuario_id:user.id};
+      const payload={proveedor_id:provider.id,fecha:f.get('fecha'),importe:Number(f.get('importe')),medio:f.get('medio')||null,cuenta:f.get('cuenta'),referencia:f.get('referencia')||null,observaciones:f.get('observaciones')||null,usuario_id:user.id};
       const {data,error}=await db.from('pagos_proveedores').insert(payload).select('id').single();
       if(error)throw error;
       const {error:rpcError}=await db.rpc('aplicar_pago_proveedor_fifo',{p_pago_proveedor_id:data.id});
@@ -499,6 +500,7 @@ function receiptForm(client){
   <label>Fecha *<input type="date" name="fecha" required value="${new Date().toISOString().slice(0,10)}"></label>
   <label>Importe *<input type="number" name="importe" min="0.01" step="0.01" required></label>
   <label>Medio de pago<input name="medio" placeholder="Efectivo, transferencia..."></label>
+  <label>Cuenta de ingreso *<select name="cuenta" required><option value="Efectivo">Efectivo</option><option value="Bancos">Bancos</option></select></label>
   <label>Referencia<input name="referencia"></label>
   <label style="grid-column:1/-1">Observaciones<textarea name="observaciones"></textarea></label>
   <div style="grid-column:1/-1;display:flex;justify-content:flex-end"><button class="primary">Guardar cobro e imputar</button></div><div id="receiptError" class="error" style="grid-column:1/-1"></div></form></div>`;
@@ -518,6 +520,7 @@ function receiptForm(client){
         fecha:f.get('fecha'),
         importe:Number(f.get('importe')),
         medio:f.get('medio')||null,
+        cuenta:f.get('cuenta'),
         referencia:f.get('referencia')||null,
         observaciones:f.get('observaciones')||null,
         usuario_id:user.id
@@ -570,6 +573,7 @@ function expenseForm(g={}){
   <label style="grid-column:1/-1">Descripción *<input name="descripcion" required maxlength="180" value="${esc(g.descripcion||'')}" placeholder="Ej. Factura de luz, alquiler del local..."></label>
   <label>Importe pagado *<input type="number" name="importe" min="0.01" step="0.01" required value="${g.importe??''}"></label>
   <label>Medio de pago *<select name="medio_pago" required>${methods.map(m=>`<option ${g.medio_pago===m?'selected':''}>${m}</option>`).join('')}</select></label>
+  <label>Cuenta de salida *<select name="cuenta" required><option value="Efectivo" ${g.cuenta==='Efectivo'?'selected':''}>Efectivo</option><option value="Bancos" ${g.cuenta==='Bancos'?'selected':''}>Bancos</option></select></label>
   <label style="grid-column:1/-1">Observaciones<textarea name="observaciones">${esc(g.observaciones||'')}</textarea></label>
   <div style="grid-column:1/-1;display:flex;justify-content:flex-end;gap:8px"><button type="button" class="action-btn cancel">Cancelar</button><button class="primary" type="submit">Guardar gasto</button></div><div id="expenseFormError" class="error" style="grid-column:1/-1"></div></form></div>`;
   document.body.appendChild(wrap);const close=()=>wrap.remove();wrap.querySelector('.modal-close').onclick=close;wrap.querySelector('.cancel').onclick=close;
@@ -577,7 +581,7 @@ function expenseForm(g={}){
     e.preventDefault();const f=new FormData(e.target);const errBox=wrap.querySelector('#expenseFormError');
     try{
       const {data:{user},error:userError}=await db.auth.getUser();if(userError)throw userError;if(!user?.id)throw new Error('La sesión no está activa. Volvé a ingresar.');
-      const payload={fecha:f.get('fecha'),categoria:f.get('categoria'),descripcion:f.get('descripcion').trim(),importe:Number(f.get('importe')),medio_pago:f.get('medio_pago'),observaciones:f.get('observaciones').trim()||null,usuario_id:user.id};
+      const payload={fecha:f.get('fecha'),categoria:f.get('categoria'),descripcion:f.get('descripcion').trim(),importe:Number(f.get('importe')),medio_pago:f.get('medio_pago'),cuenta:f.get('cuenta'),observaciones:f.get('observaciones').trim()||null,usuario_id:user.id};
       if(!(payload.importe>0))throw new Error('El importe debe ser mayor que cero.');
       const q=g.id?db.from('gastos').update(payload).eq('id',g.id):db.from('gastos').insert(payload);
       const {error}=await q;if(error)throw error;close();await renderExpenses();await loadDashboard();
@@ -590,6 +594,48 @@ async function deleteExpense(id){
   const {error}=await db.from('gastos').delete().eq('id',id);
   if(error){alert('No se pudo eliminar: '+error.message);return;}
   await renderExpenses();await loadDashboard();
+}
+
+async function renderCashPage(){
+  pageShell('Caja y bancos','Controlá el efectivo y el saldo bancario conjunto. Inicio de actividad: 01/01/2027.',`
+  <div class="balance-summary" id="cashCards"><div class="empty">Calculando saldos...</div></div>
+  <section class="panel" style="margin-bottom:16px"><div class="panel-head"><div><h2>Transferir entre cuentas</h2><p class="muted">Las transferencias no se consideran ingresos ni egresos del negocio.</p></div></div>
+  <form id="cashTransferForm" class="form-grid"><label>Fecha *<input type="date" name="fecha" required value="2027-01-01" min="2027-01-01"></label><label>Importe *<input type="number" name="importe" min="0.01" step="0.01" required></label><label>Desde *<select name="origen"><option>Efectivo</option><option>Bancos</option></select></label><label>Hacia *<select name="destino"><option>Bancos</option><option>Efectivo</option></select></label><label style="grid-column:1/-1">Observaciones<input name="observaciones"></label><div style="grid-column:1/-1"><button class="primary" type="submit">Registrar transferencia</button><span id="cashTransferError" class="error"></span></div></form></section>
+  <section class="panel"><div class="panel-head"><div><h2>Movimientos de caja</h2><p class="muted">Desde el 1 de enero de 2027. Los saldos iniciales de cuentas corrientes no se incluyen.</p></div><button class="action-btn" id="refreshCash">Actualizar</button></div><div id="cashMovements"><div class="empty">Cargando movimientos...</div></div></section>`);
+  $('cashTransferForm').onsubmit=saveCashTransfer;$('refreshCash').onclick=loadCashPage;await loadCashPage();
+}
+async function loadCashPage(){
+  const cards=$('cashCards'),list=$('cashMovements');if(!cards||!list)return;
+  cards.innerHTML='<div class="empty">Calculando saldos...</div>';list.innerHTML='<div class="empty">Cargando movimientos...</div>';
+  try{
+    const since='2027-01-01';
+    const [r,p,g,t]=await Promise.all([
+      db.from('cobros').select('id,fecha,importe,cuenta,medio').gte('fecha',since).order('fecha',{ascending:false}),
+      db.from('pagos_proveedores').select('id,fecha,importe,cuenta,medio').gte('fecha',since).order('fecha',{ascending:false}),
+      db.from('gastos').select('id,fecha,importe,cuenta,descripcion,medio_pago').gte('fecha',since).order('fecha',{ascending:false}),
+      db.from('transferencias_caja').select('*').gte('fecha',since).order('fecha',{ascending:false})
+    ]);
+    for(const x of [r,p,g,t])if(x.error)throw x.error;
+    const receipts=r.data||[],payments=p.data||[],expenses=g.data||[],transfers=t.data||[];
+    const sum=(arr,account)=>arr.filter(x=>x.cuenta===account).reduce((a,x)=>a+Number(x.importe||0),0);
+    const transferIn=(account)=>transfers.filter(x=>x.destino===account).reduce((a,x)=>a+Number(x.importe||0),0);
+    const transferOut=(account)=>transfers.filter(x=>x.origen===account).reduce((a,x)=>a+Number(x.importe||0),0);
+    const balance=(account)=>sum(receipts,account)-sum(payments,account)-sum(expenses,account)+transferIn(account)-transferOut(account);
+    const card=(name,value)=>`<div class="detail-box"><small>${name}</small><b>${money(value)}</b></div>`;
+    cards.innerHTML=card('Efectivo disponible',balance('Efectivo'))+card('Bancos disponibles',balance('Bancos'))+card('Total disponible',balance('Efectivo')+balance('Bancos'));
+    const rows=[...receipts.map(x=>({...x,kind:'Cobro de cliente',direction:'Ingreso'})),...payments.map(x=>({...x,kind:'Pago a proveedor',direction:'Egreso'})),...expenses.map(x=>({...x,kind:'Gasto · '+(x.descripcion||''),direction:'Egreso'})),...transfers.map(x=>({...x,kind:`Transferencia ${x.origen} → ${x.destino}`,direction:'Transferencia',cuenta:x.origen+' → '+x.destino}))].sort((a,b)=>String(b.fecha).localeCompare(String(a.fecha)));
+    list.innerHTML=rows.length?`<div class="table-wrap"><table class="data-table"><thead><tr><th>Fecha</th><th>Movimiento</th><th>Cuenta</th><th>Tipo</th><th>Importe</th></tr></thead><tbody>${rows.map(x=>`<tr><td>${dateAR(x.fecha)}</td><td>${esc(x.kind)}</td><td>${esc(x.cuenta||'—')}</td><td>${esc(x.direction)}</td><td><b>${money(x.importe)}</b></td></tr>`).join('')}</tbody></table></div>`:'<div class="empty"><b>No hay movimientos de caja</b>Los cobros, pagos, gastos y transferencias desde 2027 aparecerán acá.</div>';
+  }catch(e){cards.innerHTML=`<div class="notice">No se pudieron calcular los saldos: ${esc(e.message||e)}</div>`;list.innerHTML='';}
+}
+async function saveCashTransfer(e){
+  e.preventDefault();const form=e.currentTarget,err=$('cashTransferError');err.textContent='';
+  try{
+    const f=new FormData(form),amount=Number(f.get('importe')),origin=f.get('origen'),destination=f.get('destino');
+    if(origin===destination)throw new Error('Elegí cuentas distintas.');if(!(amount>0))throw new Error('El importe debe ser mayor que cero.');
+    const {data:{user},error:userError}=await db.auth.getUser();if(userError)throw userError;if(!user?.id)throw new Error('La sesión no está activa. Volvé a ingresar.');
+    const {error}=await db.from('transferencias_caja').insert({fecha:f.get('fecha'),origen:origin,destino,importe:amount,observaciones:f.get('observaciones')||null,usuario_id:user.id});if(error)throw error;
+    form.reset();form.querySelector('[name=fecha]').value='2027-01-01';await loadCashPage();
+  }catch(ex){err.textContent=ex.message||'No se pudo registrar la transferencia.';}
 }
 
 function renderBalancePage(){
