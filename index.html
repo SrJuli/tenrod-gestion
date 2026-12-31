@@ -249,6 +249,35 @@ function supplierForm(p={}){
   };
 }
 
+const OPENING_BALANCE_MARKER='SALDO-INICIAL-2027';
+function isOpeningBalance(row){return row?.numero_documento===OPENING_BALANCE_MARKER;}
+function documentLabel(row,kind='client'){
+  if(isOpeningBalance(row))return 'Saldo inicial 2027';
+  if(kind==='client')return row.tipo_documento==='factura'?'Factura C':row.tipo_documento==='remito'?'Remito':row.tipo_documento||'—';
+  return row.tipo_documento||'—';
+}
+async function openingBalanceForm(kind,entity){
+  const isClient=kind==='client';
+  const table=isClient?'ventas':'compras';
+  const foreignKey=isClient?'cliente_id':'proveedor_id';
+  const label=isClient?'cliente':'proveedor';
+  const wrap=document.createElement('div');wrap.className='modal-back';
+  wrap.innerHTML=`<div class="modal-card"><div class="modal-head"><h2>Saldo inicial 2027 · ${esc(entity.nombre)}</h2><button class="modal-close" type="button">Cerrar</button></div><p class="muted">Ingresá la deuda que tenía ${isClient?'este cliente con TEN ROD':'TEN ROD con este proveedor'} al 31/12/2026. Se incorporará a la cuenta corriente y los cobros/pagos de 2027 la cancelarán primero.</p><form id="openingBalanceForm" class="form-grid"><label style="grid-column:1/-1">Saldo pendiente al 31/12/2026 *<input name="importe" type="number" min="0.01" step="0.01" required placeholder="0,00"></label><label style="grid-column:1/-1">Observaciones (opcional)<textarea name="observaciones" placeholder="Detalle o referencia del saldo"></textarea></label><div style="grid-column:1/-1;display:flex;justify-content:flex-end;gap:8px"><button type="button" class="action-btn cancel">Cancelar</button><button class="primary" type="submit">Guardar saldo inicial</button></div><div id="openingBalanceError" class="error" style="grid-column:1/-1"></div></form></div>`;
+  document.body.appendChild(wrap);const close=()=>wrap.remove();wrap.querySelector('.modal-close').onclick=close;wrap.querySelector('.cancel').onclick=close;
+  wrap.querySelector('#openingBalanceForm').onsubmit=async e=>{
+    e.preventDefault();const box=wrap.querySelector('#openingBalanceError');const btn=e.submitter||wrap.querySelector('button.primary');btn.disabled=true;
+    try{
+      const {data:{user},error:userError}=await db.auth.getUser();if(userError)throw userError;if(!user?.id)throw new Error('La sesión no está activa.');
+      const {data:existing,error:checkError}=await db.from(table).select('id').eq(foreignKey,entity.id).eq('numero_documento',OPENING_BALANCE_MARKER).limit(1);
+      if(checkError)throw checkError;if(existing?.length)throw new Error('Ya existe un saldo inicial para este registro. Si necesitás corregirlo, contactanos antes de modificarlo.');
+      const f=new FormData(e.target),amount=Number(f.get('importe'));if(!(amount>0))throw new Error('El importe debe ser mayor que cero.');
+      const payload={ [foreignKey]:entity.id,tipo_documento:'otro',numero_documento:OPENING_BALANCE_MARKER,fecha:'1900-01-01',vencimiento:null,descripcion:'Saldo inicial al 31/12/2026',total:amount,estado:'Pendiente',observaciones:f.get('observaciones')?.trim()||'Saldo inicial 2027',usuario_id:user.id };
+      const {error}=await db.from(table).insert(payload);if(error)throw error;
+      close();if(isClient)await showClientAccount(entity.id);else await showSupplierAccount(entity.id);
+    }catch(err){box.textContent='No se pudo guardar: '+err.message;btn.disabled=false;}
+  };
+}
+
 async function loadSupplierLedger(id){
   const [{data:provider,error:e1},{data:purchases,error:e2},{data:payments,error:e3},{data:allocations,error:e4}]=await Promise.all([
     db.from('proveedores').select('*').eq('id',id).single(),
@@ -272,12 +301,13 @@ async function showSupplierAccount(id){
     const L=await loadSupplierLedger(id);
     $('supplierLedgerArea').innerHTML=`<div class="panel"><div class="panel-head"><div><h2>${esc(L.provider.nombre)}</h2><span class="muted">CUIT: ${esc(L.provider.cuit||'—')} · Tel: ${esc(L.provider.telefono||'—')}</span></div><button class="action-btn" id="backSuppliers">← Proveedores</button></div>
     <div class="detail-grid"><div class="detail-box"><small>Total compras</small><b>${money(L.totalPurchases)}</b></div><div class="detail-box"><small>Total pagado</small><b>${money(L.totalPaid)}</b></div><div class="detail-box"><small>Saldo pendiente</small><b>${money(L.balance)}</b></div></div>
-    <div style="display:flex;gap:8px;flex-wrap:wrap;margin:12px 0"><button class="primary" id="addSupplierPayment">Registrar pago</button><button class="action-btn" id="supplierPDF">Generar estado de cuenta PDF</button></div>
-    <h3>Comprobantes de compra</h3><div class="table-wrap"><table class="data-table"><thead><tr><th>Fecha</th><th>Tipo</th><th>Número</th><th>Importe</th><th>Pagado</th><th>Saldo</th></tr></thead><tbody>${L.purchaseRows.map(c=>`<tr><td>${dateAR(c.fecha)}</td><td>${esc(c.tipo_documento||'—')}</td><td>${esc(c.numero_documento||'—')}</td><td>${money(c.total)}</td><td>${money(c.pagado)}</td><td><b>${money(c.saldo)}</b></td></tr>`).join('')||'<tr><td colspan="6">Sin compras cargadas.</td></tr>'}</tbody></table></div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin:12px 0"><button class="primary" id="addSupplierPayment">Registrar pago</button><button class="action-btn" id="addSupplierOpening">+ Cargar saldo inicial 2027</button><button class="action-btn" id="supplierPDF">Generar estado de cuenta PDF</button></div>
+    <h3>Comprobantes de compra</h3><div class="table-wrap"><table class="data-table"><thead><tr><th>Fecha</th><th>Tipo</th><th>Número</th><th>Importe</th><th>Pagado</th><th>Saldo</th></tr></thead><tbody>${L.purchaseRows.map(c=>`<tr><td>${isOpeningBalance(c)?'31/12/2026':dateAR(c.fecha)}</td><td>${esc(documentLabel(c,'supplier'))}</td><td>${isOpeningBalance(c)?'—':esc(c.numero_documento||'—')}</td><td>${money(c.total)}</td><td>${money(c.pagado)}</td><td><b>${money(c.saldo)}</b></td></tr>`).join('')||'<tr><td colspan="6">Sin compras cargadas.</td></tr>'}</tbody></table></div>
     <h3 style="margin-top:22px">Pagos realizados</h3><div class="table-wrap"><table class="data-table"><thead><tr><th>Fecha</th><th>Medio</th><th>Referencia</th><th>Importe</th></tr></thead><tbody>${L.payments.map(p=>`<tr><td>${dateAR(p.fecha)}</td><td>${esc(p.medio||'—')}</td><td>${esc(p.referencia||'—')}</td><td>${money(p.importe)}</td></tr>`).join('')||'<tr><td colspan="4">Sin pagos registrados.</td></tr>'}</tbody></table></div>
     <p class="inline-note">Los pagos se imputan automáticamente a las compras más antiguas primero. Los excedentes quedan como saldo a favor sin imputar.</p></div>`;
     $('backSuppliers').onclick=()=>renderSuppliers();
     $('addSupplierPayment').onclick=()=>supplierPaymentForm(L.provider);
+    $('addSupplierOpening').onclick=()=>openingBalanceForm('supplier',L.provider);
     $('supplierPDF').onclick=()=>generateSupplierPDF(L);
   }catch(e){showError('supplierLedgerArea',e);}
 }
@@ -318,7 +348,7 @@ function generateSupplierPDF(L){
   d.setFontSize(11);d.text('Proveedor: '+(L.provider.nombre||''),14,32);
   d.setFontSize(9);d.text('CUIT: '+(L.provider.cuit||'—'),14,38);
   d.text('Teléfono: '+(L.provider.telefono||'—'),14,43);
-  const rows=L.purchaseRows.map(c=>[dateAR(c.fecha),c.tipo_documento||'—',c.numero_documento||'—',money(c.total),money(c.pagado),money(c.saldo)]);
+  const rows=L.purchaseRows.map(c=>[isOpeningBalance(c)?'Saldo inicial 2027':dateAR(c.fecha),documentLabel(c,'supplier'),isOpeningBalance(c)?'—':(c.numero_documento||'—'),money(c.total),money(c.pagado),money(c.saldo)]);
   d.autoTable({startY:49,head:[['Fecha','Tipo','Número','Importe','Pagado','Saldo']],body:rows.length?rows:[['—','—','Sin compras','—','—','—']],styles:{fontSize:8,cellPadding:2.5},headStyles:{fillColor:[34,51,79]},margin:{left:14,right:14}});
   let y=d.lastAutoTable.finalY+10;
   d.setFont('helvetica','bold');d.setFontSize(11);d.text('Pagos realizados',14,y);y+=3;
@@ -348,7 +378,7 @@ function drawPurchaseRows(filter){
   const f=(filter||'').toLowerCase();
   const supplierName=id=>suppliersCache.find(p=>p.id===id)?.nombre||'Proveedor';
   const rows=purchasesCache.filter(c=>[supplierName(c.proveedor_id),c.tipo_documento,c.numero_documento,c.descripcion].some(x=>String(x||'').toLowerCase().includes(f)));
-  $('purchaseArea').innerHTML=rows.length?`<div class="table-wrap"><table class="data-table"><thead><tr><th>Fecha</th><th>Proveedor</th><th>Tipo</th><th>Número</th><th>Vencimiento</th><th>Importe</th><th>Estado</th></tr></thead><tbody>${rows.map(c=>`<tr><td>${dateAR(c.fecha)}</td><td><b>${esc(supplierName(c.proveedor_id))}</b></td><td>${esc(c.tipo_documento||'—')}</td><td>${esc(c.numero_documento||'—')}</td><td>${dateAR(c.vencimiento)}</td><td>${money(c.total)}</td><td>${esc(c.estado||'Pendiente')}</td></tr>`).join('')}</tbody></table></div>`:`<div class="empty"><b>No hay compras cargadas</b>Usá “Nueva compra” para registrar la primera.</div>`;
+  $('purchaseArea').innerHTML=rows.length?`<div class="table-wrap"><table class="data-table"><thead><tr><th>Fecha</th><th>Proveedor</th><th>Tipo</th><th>Número</th><th>Vencimiento</th><th>Importe</th><th>Estado</th></tr></thead><tbody>${rows.map(c=>`<tr><td>${isOpeningBalance(c)?'31/12/2026':dateAR(c.fecha)}</td><td><b>${esc(supplierName(c.proveedor_id))}</b></td><td>${esc(documentLabel(c,'supplier'))}</td><td>${isOpeningBalance(c)?'—':esc(c.numero_documento||'—')}</td><td>${dateAR(c.vencimiento)}</td><td>${money(c.total)}</td><td>${esc(c.estado||'Pendiente')}</td></tr>`).join('')}</tbody></table></div>`:`<div class="empty"><b>No hay compras cargadas</b>Usá “Nueva compra” para registrar la primera.</div>`;
 }
 async function purchaseForm(){
   try{
@@ -401,7 +431,7 @@ function drawSalesRows(filter){
   const f=(filter||'').toLowerCase();
   const clientName=id=>clientsCache.find(c=>c.id===id)?.nombre||'Cliente';
   const rows=salesCache.filter(s=>[clientName(s.cliente_id),s.tipo_documento,s.numero_documento,s.descripcion].some(x=>String(x||'').toLowerCase().includes(f)));
-  $('salesArea').innerHTML=rows.length?`<div class="table-wrap"><table class="data-table"><thead><tr><th>Fecha</th><th>Cliente</th><th>Tipo</th><th>Número</th><th>Vencimiento</th><th>Importe</th><th>Estado</th><th></th></tr></thead><tbody>${rows.map(s=>`<tr><td>${dateAR(s.fecha)}</td><td><b>${esc(clientName(s.cliente_id))}</b></td><td>${esc(s.tipo_documento==='factura'?'Factura C':s.tipo_documento==='remito'?'Remito':s.tipo_documento||'—')}</td><td>${esc(s.numero_documento||'—')}</td><td>${dateAR(s.vencimiento)}</td><td>${money(s.total)}</td><td>${esc(s.estado||'Pendiente')}</td><td><button class="action-btn" data-sale-client="${s.cliente_id}">Cuenta</button></td></tr>`).join('')}</tbody></table></div>`:`<div class="empty"><b>No hay comprobantes cargados</b>Usá “Nueva venta” para registrar la primera Factura C o remito.</div>`;
+  $('salesArea').innerHTML=rows.length?`<div class="table-wrap"><table class="data-table"><thead><tr><th>Fecha</th><th>Cliente</th><th>Tipo</th><th>Número</th><th>Vencimiento</th><th>Importe</th><th>Estado</th><th></th></tr></thead><tbody>${rows.map(s=>`<tr><td>${isOpeningBalance(s)?'31/12/2026':dateAR(s.fecha)}</td><td><b>${esc(clientName(s.cliente_id))}</b></td><td>${esc(documentLabel(s,'client'))}</td><td>${isOpeningBalance(s)?'—':esc(s.numero_documento||'—')}</td><td>${dateAR(s.vencimiento)}</td><td>${money(s.total)}</td><td>${esc(s.estado||'Pendiente')}</td><td><button class="action-btn" data-sale-client="${s.cliente_id}">Cuenta</button></td></tr>`).join('')}</tbody></table></div>`:`<div class="empty"><b>No hay comprobantes cargados</b>Usá “Nueva venta” para registrar la primera Factura C o remito.</div>`;
   $('salesArea').querySelectorAll('[data-sale-client]').forEach(b=>b.onclick=()=>showClientAccount(b.dataset.saleClient));
 }
 async function saleForm(){
@@ -451,11 +481,11 @@ async function showClientAccount(id){
     const month=new Date();const monthSales=L.saleRows.filter(s=>{const d=new Date(s.fecha+'T00:00:00');return d.getMonth()===month.getMonth()&&d.getFullYear()===month.getFullYear();}).reduce((a,s)=>a+Number(s.total||0),0);
     $('ledgerArea').innerHTML=`<div class="panel"><div class="panel-head"><div><h2>${esc(L.client.nombre)}</h2><span class="muted">CUIT: ${esc(L.client.cuit||'—')} · Tel: ${esc(L.client.telefono||'—')}</span></div><button class="action-btn" id="backClients">← Clientes</button></div>
     <div class="detail-grid"><div class="detail-box"><small>Compras del mes</small><b>${money(monthSales)}</b></div><div class="detail-box"><small>Total cobrado</small><b>${money(L.totalPaid)}</b></div><div class="detail-box"><small>Saldo pendiente</small><b>${money(L.balance)}</b></div></div>
-    <div style="display:flex;gap:8px;flex-wrap:wrap;margin:12px 0"><button class="primary" id="addReceipt">Registrar cobro</button><button class="action-btn" id="pdfIndividual">Generar estado de cuenta PDF</button></div>
-    <h3>Comprobantes</h3><div class="table-wrap"><table class="data-table"><thead><tr><th>Fecha</th><th>Tipo</th><th>Número</th><th>Importe</th><th>Pagado</th><th>Saldo</th></tr></thead><tbody>${L.saleRows.map(s=>`<tr><td>${dateAR(s.fecha)}</td><td>${esc(s.tipo_documento==='factura'?'Factura C':s.tipo_documento==='remito'?'Remito':s.tipo_documento||'—')}</td><td>${esc(s.numero_documento||'—')}</td><td>${money(s.total)}</td><td>${money(s.pagado)}</td><td><b>${money(s.saldo)}</b></td></tr>`).join('')||'<tr><td colspan="6">Sin comprobantes cargados.</td></tr>'}</tbody></table></div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin:12px 0"><button class="primary" id="addReceipt">Registrar cobro</button><button class="action-btn" id="addClientOpening">+ Cargar saldo inicial 2027</button><button class="action-btn" id="pdfIndividual">Generar estado de cuenta PDF</button></div>
+    <h3>Comprobantes</h3><div class="table-wrap"><table class="data-table"><thead><tr><th>Fecha</th><th>Tipo</th><th>Número</th><th>Importe</th><th>Pagado</th><th>Saldo</th></tr></thead><tbody>${L.saleRows.map(s=>`<tr><td>${isOpeningBalance(s)?'31/12/2026':dateAR(s.fecha)}</td><td>${esc(documentLabel(s,'client'))}</td><td>${isOpeningBalance(s)?'—':esc(s.numero_documento||'—')}</td><td>${money(s.total)}</td><td>${money(s.pagado)}</td><td><b>${money(s.saldo)}</b></td></tr>`).join('')||'<tr><td colspan="6">Sin comprobantes cargados.</td></tr>'}</tbody></table></div>
     <h3 style="margin-top:22px">Pagos recibidos</h3><div class="table-wrap"><table class="data-table"><thead><tr><th>Fecha</th><th>Medio</th><th>Referencia</th><th>Importe</th></tr></thead><tbody>${L.receipts.map(r=>`<tr><td>${dateAR(r.fecha)}</td><td>${esc(r.medio||'—')}</td><td>${esc(r.referencia||'—')}</td><td>${money(r.importe)}</td></tr>`).join('')||'<tr><td colspan="4">Sin cobros registrados.</td></tr>'}</tbody></table></div>
     <p class="inline-note">Los pagos se imputan automáticamente a los comprobantes más antiguos primero.</p></div>`;
-    $('backClients').onclick=()=>renderClients();$('addReceipt').onclick=()=>receiptForm(L.client);$('pdfIndividual').onclick=()=>generateClientPDF(L);
+    $('backClients').onclick=()=>renderClients();$('addReceipt').onclick=()=>receiptForm(L.client);$('addClientOpening').onclick=()=>openingBalanceForm('client',L.client);$('pdfIndividual').onclick=()=>generateClientPDF(L);
   }catch(e){showError('ledgerArea',e);}
 }
 function receiptForm(client){
@@ -639,7 +669,7 @@ async function generateSupplierGeneralPDF(){
       d.autoTable({
         startY:y,
         head:[['Fecha','Tipo','Número','Importe original','Pagado','Saldo pendiente']],
-        body:rows.map(c=>[dateAR(c.fecha),c.tipo_documento||'—',c.numero_documento||'—',money(c.total),money(c.pagado),money(c.saldo)]),
+        body:rows.map(c=>[isOpeningBalance(c)?'Saldo inicial 2027':dateAR(c.fecha),documentLabel(c,'supplier'),isOpeningBalance(c)?'—':(c.numero_documento||'—'),money(c.total),money(c.pagado),money(c.saldo)]),
         styles:{fontSize:7,cellPadding:2},
         headStyles:{fillColor:[34,51,79]},
         margin:{left:14,right:14}
@@ -674,9 +704,9 @@ function generateClientPDF(L){
   d.text('Teléfono: '+(L.client.telefono||'—'),14,43);
 
   const rows=L.saleRows.map(s=>[
-    dateAR(s.fecha),
-    s.tipo_documento==='factura'?'Factura':s.tipo_documento==='remito'?'Remito':(s.tipo_documento||'—'),
-    s.numero_documento||'—',
+    isOpeningBalance(s)?'Saldo inicial 2027':dateAR(s.fecha),
+    documentLabel(s,'client'),
+    isOpeningBalance(s)?'—':(s.numero_documento||'—'),
     money(s.total),
     money(s.pagado),
     money(s.saldo)
@@ -728,7 +758,7 @@ async function generateGeneralPDF(){
     for(const c of clients||[]){const rows=(sales||[]).filter(s=>s.cliente_id===c.id).map(s=>({...s,saldo:Math.max(0,Number(s.total||0)-(paid[s.id]||0))})).filter(s=>s.saldo>0);
       if(!rows.length)continue;count++;const sub=rows.reduce((a,s)=>a+s.saldo,0);total+=sub;
       if(y>255){d.addPage();y=18;}d.setFont('helvetica','bold');d.setFontSize(10);d.text((c.nombre||'Cliente')+' · Pendiente '+money(sub),14,y);y+=3;
-      d.autoTable({startY:y,head:[['Fecha','Tipo','Número','Importe original','Saldo pendiente']],body:rows.map(s=>[dateAR(s.fecha),s.tipo_documento||'',s.numero_documento||'',money(s.total),money(s.saldo)]),styles:{fontSize:7},headStyles:{fillColor:[34,51,79]},margin:{left:14,right:14}});
+      d.autoTable({startY:y,head:[['Fecha','Tipo','Número','Importe original','Saldo pendiente']],body:rows.map(s=>[isOpeningBalance(s)?'Saldo inicial 2027':dateAR(s.fecha),documentLabel(s,'client'),isOpeningBalance(s)?'—':(s.numero_documento||''),money(s.total),money(s.saldo)]),styles:{fontSize:7},headStyles:{fillColor:[34,51,79]},margin:{left:14,right:14}});
       y=d.lastAutoTable.finalY+8;
     }
     if(!count){d.setFontSize(11);d.text('No hay clientes con saldo pendiente.',14,35);}
