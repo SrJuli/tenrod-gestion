@@ -632,6 +632,19 @@ async function saveCashTransfer(e){
   try{
     const f=new FormData(form),amount=Number(f.get('importe')),origin=f.get('origen'),destination=f.get('destino');
     if(origin===destination)throw new Error('Elegí cuentas distintas.');if(!(amount>0))throw new Error('El importe debe ser mayor que cero.');
+    // Verificar el saldo disponible antes de permitir una transferencia.
+    const since='2027-01-01';
+    const [r,p,g,t]=await Promise.all([
+      db.from('cobros').select('importe,cuenta').gte('fecha',since),
+      db.from('pagos_proveedores').select('importe,cuenta').gte('fecha',since),
+      db.from('gastos').select('importe,cuenta').gte('fecha',since),
+      db.from('transferencias_caja').select('importe,origen,destino').gte('fecha',since)
+    ]);
+    for(const x of [r,p,g,t])if(x.error)throw x.error;
+    const sum=(arr,account)=> (arr.data||[]).filter(x=>x.cuenta===account).reduce((a,x)=>a+Number(x.importe||0),0);
+    const transfers=t.data||[];
+    const available=sum(r,origin)-sum(p,origin)-sum(g,origin)+transfers.filter(x=>x.destino===origin).reduce((a,x)=>a+Number(x.importe||0),0)-transfers.filter(x=>x.origen===origin).reduce((a,x)=>a+Number(x.importe||0),0);
+    if(amount>available)throw new Error(`Saldo insuficiente en ${origin}. Disponible: ${money(available)}.`);
     const {data:{user},error:userError}=await db.auth.getUser();if(userError)throw userError;if(!user?.id)throw new Error('La sesión no está activa. Volvé a ingresar.');
     const {error}=await db.from('transferencias_caja').insert({fecha:f.get('fecha'),origen:origin,destino:destination,importe:amount,observaciones:f.get('observaciones')||null,usuario_id:user.id});if(error)throw error;
     form.reset();form.querySelector('[name=fecha]').value='2027-01-01';await loadCashPage();
