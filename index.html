@@ -35,6 +35,9 @@ button,input{font:inherit}.hidden{display:none!important}
 .table-wrap{overflow:auto;border:1px solid var(--line);border-radius:12px;background:#fff}
 .action-btn{border:1px solid var(--line);background:#fff;border-radius:8px;padding:7px 10px;cursor:pointer;margin:2px}
 .action-btn:hover{border-color:var(--orange);color:#a95408}
+.account-btn{background:var(--orange);color:#fff;border:0;border-radius:8px;padding:9px 13px;font-weight:800;cursor:pointer;box-shadow:0 2px 5px #17243a18}.account-btn:hover{filter:brightness(.95)}
+.balance-toolbar{display:flex;gap:10px;align-items:end;flex-wrap:wrap;margin:14px 0}.balance-toolbar label{font-size:12px;font-weight:700;color:#536176}.balance-toolbar input,.balance-toolbar select{display:block;margin-top:5px;padding:10px;border:1px solid var(--line);border-radius:8px;background:#fff;font:inherit}.balance-summary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:14px 0}.balance-summary .detail-box b{font-size:20px}.positive{color:#16834a}.negative{color:#b54708}
+@media(max-width:700px){.balance-summary{grid-template-columns:1fr}}
 .form-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
 .form-grid label{font-size:12px;font-weight:700;color:#536176;display:block}
 .form-grid input,.form-grid textarea,.form-grid select{display:block;width:100%;margin-top:5px;padding:11px;border:1px solid var(--line);border-radius:8px;font:inherit}
@@ -165,6 +168,8 @@ async function openPage(page){
   if(page==='compras'){await renderPurchases();return;}
   if(page==='informes'){await renderReports();return;}
   if(page==='ventas'){await renderSales();return;}
+  if(page==='gastos'){await renderExpenses();return;}
+  if(page==='caja'){await renderBalancePage();return;}
   $('pageContent').innerHTML=`<div class="welcome"><div><h1>${pageNames[page]||page}</h1><p>Esta sección se habilitará en una próxima etapa.</p></div></div><div class="placeholder"><h2>Próximamente</h2><p>Vamos a conectar esta sección con tus operaciones.</p><button class="primary" id="backHome">Volver al inicio</button></div>`;
   $('backHome').addEventListener('click',()=>openPage('inicio'));
 }
@@ -180,7 +185,7 @@ async function renderClients(){
 function drawClientRows(filter){
   const f=(filter||'').toLowerCase();
   const rows=clientsCache.filter(c=>[c.nombre,c.cuit,c.telefono,c.email].some(x=>String(x||'').toLowerCase().includes(f)));
-  $('clientArea').innerHTML=rows.length?`<div class="table-wrap"><table class="data-table"><thead><tr><th>Cliente</th><th>CUIT</th><th>Teléfono</th><th>Correo</th><th></th></tr></thead><tbody>${rows.map(c=>`<tr><td><b>${esc(c.nombre)}</b></td><td>${esc(c.cuit||'—')}</td><td>${esc(c.telefono||'—')}</td><td>${esc(c.email||'—')}</td><td><button class="action-btn" data-detail="${c.id}">Cuenta corriente</button><button class="action-btn" data-edit="${c.id}">Editar</button></td></tr>`).join('')}</tbody></table></div>`:`<div class="empty"><b>No hay clientes cargados</b>Agregá el primero con “Nuevo cliente”.</div>`;
+  $('clientArea').innerHTML=rows.length?`<div class="table-wrap"><table class="data-table"><thead><tr><th>Cliente</th><th>CUIT</th><th>Teléfono</th><th>Correo</th><th></th></tr></thead><tbody>${rows.map(c=>`<tr><td><b>${esc(c.nombre)}</b></td><td>${esc(c.cuit||'—')}</td><td>${esc(c.telefono||'—')}</td><td>${esc(c.email||'—')}</td><td><button class="account-btn" data-detail="${c.id}">VER CUENTA CORRIENTE</button><button class="action-btn" data-edit="${c.id}">Editar</button></td></tr>`).join('')}</tbody></table></div>`:`<div class="empty"><b>No hay clientes cargados</b>Agregá el primero con “Nuevo cliente”.</div>`;
   $('clientArea').querySelectorAll('[data-detail]').forEach(b=>b.onclick=()=>showClientAccount(b.dataset.detail));
   $('clientArea').querySelectorAll('[data-edit]').forEach(b=>b.onclick=()=>clientForm(clientsCache.find(c=>c.id===b.dataset.edit)));
 }
@@ -217,7 +222,7 @@ async function renderSuppliers(){
 function drawSupplierRows(filter){
   const f=(filter||'').toLowerCase();
   const rows=suppliersCache.filter(p=>[p.nombre,p.cuit,p.telefono,p.email].some(x=>String(x||'').toLowerCase().includes(f)));
-  $('supplierArea').innerHTML=rows.length?`<div class="table-wrap"><table class="data-table"><thead><tr><th>Proveedor</th><th>CUIT</th><th>Teléfono</th><th>Correo</th><th>Estado</th><th></th></tr></thead><tbody>${rows.map(p=>`<tr><td><b>${esc(p.nombre)}</b></td><td>${esc(p.cuit||'—')}</td><td>${esc(p.telefono||'—')}</td><td>${esc(p.email||'—')}</td><td>${p.activo===false?'Inactivo':'Activo'}</td><td><button class="action-btn" data-supplier-account="${p.id}">Cuenta corriente</button><button class="action-btn" data-edit-supplier="${p.id}">Editar</button></td></tr>`).join('')}</tbody></table></div>`:`<div class="empty"><b>No hay proveedores cargados</b>Agregá el primero con “Nuevo proveedor”.</div>`;
+  $('supplierArea').innerHTML=rows.length?`<div class="table-wrap"><table class="data-table"><thead><tr><th>Proveedor</th><th>CUIT</th><th>Teléfono</th><th>Correo</th><th>Estado</th><th></th></tr></thead><tbody>${rows.map(p=>`<tr><td><b>${esc(p.nombre)}</b></td><td>${esc(p.cuit||'—')}</td><td>${esc(p.telefono||'—')}</td><td>${esc(p.email||'—')}</td><td>${p.activo===false?'Inactivo':'Activo'}</td><td><button class="account-btn" data-supplier-account="${p.id}">VER CUENTA CORRIENTE</button><button class="action-btn" data-edit-supplier="${p.id}">Editar</button></td></tr>`).join('')}</tbody></table></div>`:`<div class="empty"><b>No hay proveedores cargados</b>Agregá el primero con “Nuevo proveedor”.</div>`;
   $('supplierArea').querySelectorAll('[data-supplier-account]').forEach(b=>b.onclick=()=>showSupplierAccount(b.dataset.supplierAccount));
   $('supplierArea').querySelectorAll('[data-edit-supplier]').forEach(b=>b.onclick=()=>supplierForm(suppliersCache.find(p=>p.id===b.dataset.editSupplier)));
 }
@@ -493,14 +498,117 @@ function receiptForm(client){
     }
   };
 }
+function localToday(){
+  const d=new Date();
+  return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+}
+let expensesCache=[];
+async function renderExpenses(){
+  pageShell('Gastos','Registrá y consultá únicamente gastos que ya fueron pagados.',
+  `<div class="client-toolbar"><input id="expenseSearch" placeholder="Buscar por descripción o categoría"><label style="font-size:12px;font-weight:700;color:#536176">Mes <input id="expenseMonth" type="month" style="display:block;margin-top:5px;padding:11px;border:1px solid var(--line);border-radius:9px"></label><button class="primary" id="newExpense">+ Registrar gasto</button></div><div id="expenseArea"><div class="empty">Cargando gastos...</div></div>`);
+  $('newExpense').onclick=()=>expenseForm();
+  $('expenseSearch').oninput=drawExpenseRows;
+  $('expenseMonth').onchange=drawExpenseRows;
+  try{
+    const {data,error}=await db.from('gastos').select('*').order('fecha',{ascending:false}).order('created_at',{ascending:false});
+    if(error)throw error;
+    expensesCache=data||[];drawExpenseRows();
+  }catch(e){showError('expenseArea',e);}
+}
+function drawExpenseRows(){
+  const q=($('expenseSearch')?.value||'').trim().toLowerCase();
+  const month=$('expenseMonth')?.value||'';
+  const rows=expensesCache.filter(g=>(!q||[g.descripcion,g.categoria,g.medio_pago].some(v=>String(v||'').toLowerCase().includes(q)))&&(!month||String(g.fecha||'').startsWith(month)));
+  const total=rows.reduce((a,g)=>a+Number(g.importe||0),0);
+  $('expenseArea').innerHTML=`<div class="panel" style="margin-bottom:14px"><div class="panel-head"><h2>Total de gastos del listado</h2><b>${money(total)}</b></div><span class="muted">${rows.length} gasto(s) · Solo movimientos pagados</span></div>`+(rows.length?`<div class="table-wrap"><table class="data-table"><thead><tr><th>Fecha de pago</th><th>Categoría</th><th>Descripción</th><th>Medio de pago</th><th>Importe</th><th></th></tr></thead><tbody>${rows.map(g=>`<tr><td>${dateAR(g.fecha)}</td><td>${esc(g.categoria)}</td><td>${esc(g.descripcion)}</td><td>${esc(g.medio_pago||'—')}</td><td><b>${money(g.importe)}</b></td><td><button class="action-btn" data-edit-expense="${g.id}">Editar</button><button class="action-btn" data-delete-expense="${g.id}">Eliminar</button></td></tr>`).join('')}</tbody></table></div>`:`<div class="empty"><b>No hay gastos para mostrar</b>Registrá un gasto ya pagado o cambiá el filtro.</div>`);
+  $('expenseArea').querySelectorAll('[data-edit-expense]').forEach(b=>b.onclick=()=>expenseForm(expensesCache.find(g=>g.id===b.dataset.editExpense)));
+  $('expenseArea').querySelectorAll('[data-delete-expense]').forEach(b=>b.onclick=()=>deleteExpense(b.dataset.deleteExpense));
+}
+function expenseForm(g={}){
+  const categories=['Alquiler','Servicios','Sueldos','Impuestos','Combustible','Fletes y envíos','Mantenimiento','Limpieza','Librería y oficina','Comisiones','Gastos bancarios','Otros'];
+  const methods=['Efectivo','Transferencia','Débito','Crédito','Cheque','Otro'];
+  const wrap=document.createElement('div');wrap.className='modal-back';
+  wrap.innerHTML=`<div class="modal-card"><div class="modal-head"><h2>${g.id?'Editar gasto':'Registrar gasto pagado'}</h2><button class="modal-close" type="button">Cerrar</button></div><form id="expenseForm" class="form-grid">
+  <label>Fecha de pago *<input type="date" name="fecha" required value="${esc(g.fecha||localToday())}"></label>
+  <label>Categoría *<select name="categoria" required>${categories.map(c=>`<option ${g.categoria===c?'selected':''}>${c}</option>`).join('')}</select></label>
+  <label style="grid-column:1/-1">Descripción *<input name="descripcion" required maxlength="180" value="${esc(g.descripcion||'')}" placeholder="Ej. Factura de luz, alquiler del local..."></label>
+  <label>Importe pagado *<input type="number" name="importe" min="0.01" step="0.01" required value="${g.importe??''}"></label>
+  <label>Medio de pago *<select name="medio_pago" required>${methods.map(m=>`<option ${g.medio_pago===m?'selected':''}>${m}</option>`).join('')}</select></label>
+  <label style="grid-column:1/-1">Observaciones<textarea name="observaciones">${esc(g.observaciones||'')}</textarea></label>
+  <div style="grid-column:1/-1;display:flex;justify-content:flex-end;gap:8px"><button type="button" class="action-btn cancel">Cancelar</button><button class="primary" type="submit">Guardar gasto</button></div><div id="expenseFormError" class="error" style="grid-column:1/-1"></div></form></div>`;
+  document.body.appendChild(wrap);const close=()=>wrap.remove();wrap.querySelector('.modal-close').onclick=close;wrap.querySelector('.cancel').onclick=close;
+  wrap.querySelector('#expenseForm').onsubmit=async e=>{
+    e.preventDefault();const f=new FormData(e.target);const errBox=wrap.querySelector('#expenseFormError');
+    try{
+      const {data:{user},error:userError}=await db.auth.getUser();if(userError)throw userError;if(!user?.id)throw new Error('La sesión no está activa. Volvé a ingresar.');
+      const payload={fecha:f.get('fecha'),categoria:f.get('categoria'),descripcion:f.get('descripcion').trim(),importe:Number(f.get('importe')),medio_pago:f.get('medio_pago'),observaciones:f.get('observaciones').trim()||null,usuario_id:user.id};
+      if(!(payload.importe>0))throw new Error('El importe debe ser mayor que cero.');
+      const q=g.id?db.from('gastos').update(payload).eq('id',g.id):db.from('gastos').insert(payload);
+      const {error}=await q;if(error)throw error;close();await renderExpenses();await loadDashboard();
+    }catch(err){errBox.textContent='No se pudo guardar: '+err.message;}
+  };
+}
+async function deleteExpense(id){
+  const g=expensesCache.find(x=>x.id===id);if(!g)return;
+  if(!confirm(`¿Eliminar el gasto “${g.descripcion}” por ${money(g.importe)}?`))return;
+  const {error}=await db.from('gastos').delete().eq('id',id);
+  if(error){alert('No se pudo eliminar: '+error.message);return;}
+  await renderExpenses();await loadDashboard();
+}
+
+function renderBalancePage(){
+  pageShell('Balance de caja','Ingresos cobrados y egresos efectivamente pagados.',balancePanelHTML());
+  wireBalanceControls();
+}
+function balancePanelHTML(){
+  const now=new Date();const year=now.getFullYear();const month=`${year}-${String(now.getMonth()+1).padStart(2,'0')}`;
+  return `<section class="panel"><div class="panel-head"><div><h2>Balance mensual y anual</h2><p class="muted">No se cuentan facturas ni compras pendientes: solo cobros y pagos registrados.</p></div></div>
+  <div class="balance-toolbar"><label>Período<select id="balanceMode"><option value="month">Mensual</option><option value="year">Anual</option></select></label><label id="balanceMonthWrap">Mes<input id="balanceMonth" type="month" value="${month}"></label><label id="balanceYearWrap" class="hidden">Año<input id="balanceYear" type="number" min="2000" max="2100" value="${year}"></label><button class="primary" id="refreshBalance">Consultar balance</button></div>
+  <div id="balanceArea"><div class="empty">Seleccioná un período para consultar el balance.</div></div></section>`;
+}
+function wireBalanceControls(){
+  $('balanceMode').onchange=()=>{const annual=$('balanceMode').value==='year';$('balanceMonthWrap').classList.toggle('hidden',annual);$('balanceYearWrap').classList.toggle('hidden',!annual);};
+  $('refreshBalance').onclick=loadBalance;
+  loadBalance();
+}
+function inPeriod(date,start,end){return !!date&&date>=start&&date<end;}
+async function loadBalance(){
+  const area=$('balanceArea');if(!area)return;area.innerHTML='<div class="empty">Calculando movimientos...</div>';
+  try{
+    const mode=$('balanceMode').value;let start,end,label;
+    if(mode==='month'){
+      const v=$('balanceMonth').value;if(!v)throw new Error('Seleccioná un mes.');
+      const [y,m]=v.split('-').map(Number);start=`${y}-${String(m).padStart(2,'0')}-01`;const next=new Date(y,m,1);end=`${next.getFullYear()}-${String(next.getMonth()+1).padStart(2,'0')}-01`;label=new Date(y,m-1,1).toLocaleDateString('es-AR',{month:'long',year:'numeric'});
+    }else{
+      const y=Number($('balanceYear').value);if(!Number.isInteger(y)||y<2000||y>2100)throw new Error('Ingresá un año válido.');start=`${y}-01-01`;end=`${y+1}-01-01`;label=String(y);
+    }
+    const [{data:receipts,error:e1},{data:payments,error:e2},{data:expenses,error:e3}]=await Promise.all([
+      db.from('cobros').select('fecha,importe').gte('fecha',start).lt('fecha',end),
+      db.from('pagos_proveedores').select('fecha,importe').gte('fecha',start).lt('fecha',end),
+      db.from('gastos').select('fecha,importe').gte('fecha',start).lt('fecha',end)
+    ]);
+    if(e1)throw e1;if(e2)throw e2;if(e3)throw e3;
+    const sum=a=>(a||[]).reduce((t,x)=>t+Number(x.importe||0),0);
+    const income=sum(receipts),supplierOut=sum(payments),expenseOut=sum(expenses),outflow=supplierOut+expenseOut,net=income-outflow;
+    const card=(name,value,cls='')=>`<div class="detail-box"><small>${name}</small><b class="${cls}">${money(value)}</b></div>`;
+    if(mode==='month'){
+      area.innerHTML=`<h3 style="text-transform:capitalize">${esc(label)}</h3><div class="balance-summary">${card('Ingresos · Cobros de clientes',income,'positive')}${card('Egresos · Pagos a proveedores',supplierOut)}${card('Egresos · Gastos pagados',expenseOut)}${card('Total de egresos',outflow)}${card('Resultado neto',net,net>=0?'positive':'negative')}</div><p class="muted">Movimientos incluidos: ${(receipts||[]).length} cobro(s), ${(payments||[]).length} pago(s) a proveedores y ${(expenses||[]).length} gasto(s).</p>`;
+    }else{
+      const monthly=[];for(let m=1;m<=12;m++){const a=`${start.slice(0,4)}-${String(m).padStart(2,'0')}-01`;const dt=new Date(Number(start.slice(0,4)),m,1);const b=`${dt.getFullYear()}-${String(dt.getMonth()+1).padStart(2,'0')}-01`;const inc=(receipts||[]).filter(x=>inPeriod(x.fecha,a,b)).reduce((t,x)=>t+Number(x.importe||0),0);const sup=(payments||[]).filter(x=>inPeriod(x.fecha,a,b)).reduce((t,x)=>t+Number(x.importe||0),0);const exp=(expenses||[]).filter(x=>inPeriod(x.fecha,a,b)).reduce((t,x)=>t+Number(x.importe||0),0);monthly.push({name:new Date(Number(start.slice(0,4)),m-1,1).toLocaleDateString('es-AR',{month:'long'}),income:inc,supplier:sup,expenses:exp,out:sup+exp,net:inc-sup-exp});}
+      area.innerHTML=`<h3>Balance anual ${esc(label)}</h3><div class="balance-summary">${card('Ingresos del año',income,'positive')}${card('Egresos del año',outflow)}${card('Resultado neto anual',net,net>=0?'positive':'negative')}</div><div class="table-wrap"><table class="data-table"><thead><tr><th>Mes</th><th>Ingresos</th><th>Pagos a proveedores</th><th>Gastos</th><th>Total egresos</th><th>Resultado neto</th></tr></thead><tbody>${monthly.map(x=>`<tr><td style="text-transform:capitalize">${esc(x.name)}</td><td>${money(x.income)}</td><td>${money(x.supplier)}</td><td>${money(x.expenses)}</td><td>${money(x.out)}</td><td><b class="${x.net>=0?'positive':'negative'}">${money(x.net)}</b></td></tr>`).join('')}<tr><th>TOTAL ANUAL</th><th>${money(income)}</th><th>${money(supplierOut)}</th><th>${money(expenseOut)}</th><th>${money(outflow)}</th><th>${money(net)}</th></tr></tbody></table></div>`;
+    }
+  }catch(e){area.innerHTML=`<div class="notice">No se pudo calcular el balance: ${esc(e.message||e)}</div>`;}
+}
+
 async function renderReports(){
   pageShell('Informes de cobranzas','Reportes separados: uno interno para vos y otro individual para compartir.',
-  `<div class="section-grid"><section class="panel"><h2>Reporte general · Solo administrador</h2><p class="muted">Todos los clientes con saldo pendiente, comprobante por comprobante y total general.</p><button class="primary" id="generalPDF">Generar PDF general</button></section><section class="panel"><h2>Estado de cuenta individual</h2><p class="muted">Elegí un cliente para generar únicamente su estado de cuenta.</p><select id="reportClient" style="width:100%;padding:11px;border:1px solid var(--line);border-radius:8px;margin:8px 0"><option value="">Seleccionar cliente...</option></select><button class="primary" id="individualPDF">Generar PDF individual</button></section></div><section class="panel" style="margin-top:16px"><h2>Reporte general de deudas con proveedores · Solo administrador</h2><p class="muted">Todos los proveedores con saldo pendiente, compra por compra y total general adeudado.</p><button class="primary" id="supplierGeneralPDF">Generar PDF general de proveedores</button></section><div id="reportMessage" class="inline-note"></div>`);
+  `<div class="section-grid"><section class="panel"><h2>Reporte general · Solo administrador</h2><p class="muted">Todos los clientes con saldo pendiente, comprobante por comprobante y total general.</p><button class="primary" id="generalPDF">Generar PDF general</button></section><section class="panel"><h2>Estado de cuenta individual</h2><p class="muted">Elegí un cliente para generar únicamente su estado de cuenta.</p><select id="reportClient" style="width:100%;padding:11px;border:1px solid var(--line);border-radius:8px;margin:8px 0"><option value="">Seleccionar cliente...</option></select><button class="primary" id="individualPDF">Generar PDF individual</button></section></div><section class="panel" style="margin-top:16px"><h2>Reporte general de deudas con proveedores · Solo administrador</h2><p class="muted">Todos los proveedores con saldo pendiente, compra por compra y total general adeudado.</p><button class="primary" id="supplierGeneralPDF">Generar PDF general de proveedores</button></section><section class="panel" style="margin-top:16px"><h2>Balance mensual y anual</h2><p class="muted">Ingresos reales por cobros; egresos por pagos a proveedores y gastos pagados.</p><div class="balance-toolbar"><label>Período<select id="balanceMode"><option value="month">Mensual</option><option value="year">Anual</option></select></label><label id="balanceMonthWrap">Mes<input id="balanceMonth" type="month" value="${new Date().getFullYear()}-${String(new Date().getMonth()+1).padStart(2,'0')}"></label><label id="balanceYearWrap" class="hidden">Año<input id="balanceYear" type="number" min="2000" max="2100" value="${new Date().getFullYear()}"></label><button class="primary" id="refreshBalance">Consultar balance</button></div><div id="balanceArea"><div class="empty">Consultando balance...</div></div></section><div id="reportMessage" class="inline-note"></div>`);
   try{const {data,error}=await db.from('clientes').select('id,nombre').order('nombre');if(error)throw error;clientsCache=data||[];$('reportClient').innerHTML='<option value="">Seleccionar cliente...</option>'+clientsCache.map(c=>`<option value="${c.id}">${esc(c.nombre)}</option>`).join('');}
   catch(e){$('reportMessage').textContent=e.message;}
   $('generalPDF').onclick=generateGeneralPDF;
   $('individualPDF').onclick=async()=>{const id=$('reportClient').value;if(!id){$('reportMessage').textContent='Seleccioná un cliente.';return;}try{generateClientPDF(await loadClientLedger(id));}catch(e){$('reportMessage').textContent=e.message;}};
   $('supplierGeneralPDF').onclick=generateSupplierGeneralPDF;
+  wireBalanceControls();
 }
 async function generateSupplierGeneralPDF(){
   const msg=$('reportMessage');msg.textContent='Preparando reporte de deudas con proveedores...';
