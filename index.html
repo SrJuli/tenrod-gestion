@@ -359,8 +359,18 @@ async function editSupplierPaymentForm(provider,payment){
   <label>Referencia<input name="referencia" value="${esc(payment.referencia||'')}"></label>
   <label style="grid-column:1/-1">Observaciones<textarea name="observaciones">${esc(payment.observaciones||'')}</textarea></label>
   <div class="inline-note" style="grid-column:1/-1">Al guardar, el sistema volverá a imputar el pago automáticamente a las deudas más antiguas.</div>
-  <div style="grid-column:1/-1;display:flex;justify-content:flex-end;gap:8px"><button type="button" class="action-btn cancel">Cancelar</button><button class="primary" type="submit">Guardar cambios</button></div><div id="editPaymentError" class="error" style="grid-column:1/-1"></div></form></div>`;
+  <div style="grid-column:1/-1;display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap"><button type="button" class="action-btn delete-payment" style="background:#b42318;color:#fff;border-color:#b42318">Eliminar pago</button><div style="display:flex;justify-content:flex-end;gap:8px"><button type="button" class="action-btn cancel">Cancelar</button><button class="primary" type="submit">Guardar cambios</button></div></div><div id="editPaymentError" class="error" style="grid-column:1/-1"></div></form></div>`;
   document.body.appendChild(wrap);const close=()=>wrap.remove();wrap.querySelector('.modal-close').onclick=close;wrap.querySelector('.cancel').onclick=close;
+  wrap.querySelector('.delete-payment').onclick=async()=>{
+    if(!confirm(`¿Eliminar definitivamente el pago de ${money(payment.importe)} del ${dateAR(payment.fecha)}? Esta acción también quitará sus imputaciones y no modificará el saldo inicial ni las compras.`))return;
+    const btn=wrap.querySelector('.delete-payment'),err=wrap.querySelector('#editPaymentError');btn.disabled=true;
+    try{
+      const {error:d1}=await db.from('imputaciones_pagos_proveedores').delete().eq('pago_proveedor_id',payment.id);if(d1)throw d1;
+      const {error:d2}=await db.from('imputaciones_saldos_iniciales_pagos').delete().eq('pago_proveedor_id',payment.id);if(d2)throw d2;
+      const {error:del}=await db.from('pagos_proveedores').delete().eq('id',payment.id);if(del)throw del;
+      close();await showSupplierAccount(provider.id);
+    }catch(ex){err.textContent='No se pudo eliminar el pago: '+ex.message;btn.disabled=false;}
+  };
   wrap.querySelector('form').onsubmit=async e=>{
     e.preventDefault();const err=wrap.querySelector('#editPaymentError'),btn=e.submitter;btn.disabled=true;
     try{
