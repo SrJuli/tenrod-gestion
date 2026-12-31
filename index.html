@@ -55,6 +55,9 @@ button,input{font:inherit}.hidden{display:none!important}
 .status-pill{display:inline-block;background:#fff1df;color:#9b520c;border-radius:20px;padding:4px 9px;font-size:11px;font-weight:700}
 @media(max-width:700px){.form-grid{grid-template-columns:1fr}.detail-grid{grid-template-columns:1fr}.data-table th,.data-table td{white-space:nowrap}}
 
+
+.danger{background:#fff0ed;color:#a52818;border:1px solid #e6a49a;border-radius:8px;padding:10px 13px;font-weight:700;cursor:pointer}
+.danger:disabled{opacity:.6;cursor:wait}
 </style>
 </head>
 <body>
@@ -197,9 +200,40 @@ function clientForm(c={}){
   <label>Correo electrónico<input name="email" type="email" value="${esc(c.email||'')}"></label>
   <label style="grid-column:1/-1">Dirección<input name="direccion" value="${esc(c.direccion||'')}"></label>
   <label style="grid-column:1/-1">Observaciones<textarea name="observaciones">${esc(c.observaciones||'')}</textarea></label>
-  <div style="grid-column:1/-1;display:flex;justify-content:flex-end;gap:8px"><button type="button" class="action-btn cancel">Cancelar</button><button class="primary" type="submit">Guardar cliente</button></div>
+  <div style="grid-column:1/-1;display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap">
+    ${c.id?'<button type="button" class="danger" id="deleteClient">Eliminar cliente</button>':''}
+    <div style="display:flex;justify-content:flex-end;gap:8px"><button type="button" class="action-btn cancel">Cancelar</button><button class="primary" type="submit">Guardar cliente</button></div>
+  </div>
   <div id="clientFormError" class="error" style="grid-column:1/-1"></div></form></div>`;
   document.body.appendChild(wrap);const close=()=>wrap.remove();wrap.querySelector('.modal-close').onclick=close;wrap.querySelector('.cancel').onclick=close;
+  const deleteBtn=wrap.querySelector('#deleteClient');
+  if(deleteBtn)deleteBtn.onclick=async()=>{
+    const errBox=wrap.querySelector('#clientFormError');
+    deleteBtn.disabled=true;deleteBtn.textContent='Verificando...';
+    try{
+      const [sales,receipts,opening]=await Promise.all([
+        db.from('ventas').select('id').eq('cliente_id',c.id).limit(1),
+        db.from('cobros').select('id').eq('cliente_id',c.id).limit(1),
+        db.from('saldos_iniciales_clientes').select('id').eq('cliente_id',c.id).limit(1)
+      ]);
+      const checkError=sales.error||receipts.error||opening.error;
+      if(checkError)throw checkError;
+      if((sales.data||[]).length||(receipts.data||[]).length||(opening.data||[]).length){
+        throw new Error('No se puede eliminar este cliente porque tiene comprobantes, cobros o un saldo inicial asociado. Primero hay que revisar esos movimientos.');
+      }
+      if(!confirm('¿Eliminar definitivamente el cliente "'+c.nombre+'"? Esta acción no se puede deshacer.')){
+        deleteBtn.disabled=false;deleteBtn.textContent='Eliminar cliente';return;
+      }
+      deleteBtn.textContent='Eliminando...';
+      const {data,error}=await db.from('clientes').delete().eq('id',c.id).select('id');
+      if(error)throw error;
+      if(!data||!data.length)throw new Error('No se eliminó el cliente. Verificá los permisos de eliminación en Supabase.');
+      close();await renderClients();
+    }catch(ex){
+      errBox.textContent=ex.message||String(ex);
+      deleteBtn.disabled=false;deleteBtn.textContent='Eliminar cliente';
+    }
+  };
   wrap.querySelector('#clientForm').onsubmit=async e=>{e.preventDefault();const fd=new FormData(e.target);const payload={nombre:fd.get('nombre').trim(),cuit:fd.get('cuit').trim()||null,telefono:fd.get('telefono').trim()||null,email:fd.get('email').trim()||null,direccion:fd.get('direccion').trim()||null,observaciones:fd.get('observaciones').trim()||null};
     const q=c.id?db.from('clientes').update(payload).eq('id',c.id):db.from('clientes').insert(payload);
     const {error}=await q;if(error){wrap.querySelector('#clientFormError').textContent=error.message;return;}close();await renderClients();};
