@@ -633,7 +633,7 @@ async function saveCashTransfer(e){
     const f=new FormData(form),amount=Number(f.get('importe')),origin=f.get('origen'),destination=f.get('destino');
     if(origin===destination)throw new Error('Elegí cuentas distintas.');if(!(amount>0))throw new Error('El importe debe ser mayor que cero.');
     const {data:{user},error:userError}=await db.auth.getUser();if(userError)throw userError;if(!user?.id)throw new Error('La sesión no está activa. Volvé a ingresar.');
-    const {error}=await db.from('transferencias_caja').insert({fecha:f.get('fecha'),origen:origin,destino,importe:amount,observaciones:f.get('observaciones')||null,usuario_id:user.id});if(error)throw error;
+    const {error}=await db.from('transferencias_caja').insert({fecha:f.get('fecha'),origen:origin,destino:destination,importe:amount,observaciones:f.get('observaciones')||null,usuario_id:user.id});if(error)throw error;
     form.reset();form.querySelector('[name=fecha]').value='2027-01-01';await loadCashPage();
   }catch(ex){err.textContent=ex.message||'No se pudo registrar la transferencia.';}
 }
