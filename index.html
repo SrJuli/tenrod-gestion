@@ -304,19 +304,21 @@ async function showSupplierAccount(id){
     $('supplierLedgerArea').innerHTML=`<div class="panel"><div class="panel-head"><div><h2>${esc(L.provider.nombre)}</h2><span class="muted">CUIT: ${esc(L.provider.cuit||'—')} · Tel: ${esc(L.provider.telefono||'—')}</span></div><button class="action-btn" id="backSuppliers">← Proveedores</button></div>
     <div class="detail-grid"><div class="detail-box"><small>Total compras</small><b>${money(L.totalPurchases)}</b></div><div class="detail-box"><small>Total pagado</small><b>${money(L.totalPaid)}</b></div><div class="detail-box"><small>Saldo pendiente</small><b>${money(L.balance)}</b></div></div>
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin:12px 0"><button class="primary" id="addSupplierPayment">Registrar pago</button><button class="action-btn" id="addSupplierOpening">+ Cargar saldo inicial 2027</button><button class="action-btn" id="supplierPDF">Generar estado de cuenta PDF</button></div>
-    <h3>Comprobantes de compra</h3><div class="table-wrap"><table class="data-table"><thead><tr><th>Fecha</th><th>Tipo</th><th>Número</th><th>Importe</th><th>Pagado</th><th>Saldo</th></tr></thead><tbody>${L.purchaseRows.map(c=>`<tr><td>${isOpeningBalance(c)?'31/12/2026':dateAR(c.fecha)}</td><td>${esc(documentLabel(c,'supplier'))}</td><td>${isOpeningBalance(c)?'—':esc(c.numero_documento||'—')}</td><td>${money(c.total)}</td><td>${money(c.pagado)}</td><td><b>${money(c.saldo)}</b></td></tr>`).join('')||'<tr><td colspan="6">Sin compras cargadas.</td></tr>'}</tbody></table></div>
-    <h3 style="margin-top:22px">Pagos realizados</h3><div class="table-wrap"><table class="data-table"><thead><tr><th>Fecha</th><th>Medio</th><th>Referencia</th><th>Importe</th></tr></thead><tbody>${L.payments.map(p=>`<tr><td>${dateAR(p.fecha)}</td><td>${esc(p.medio||'—')}</td><td>${esc(p.referencia||'—')}</td><td>${money(p.importe)}</td></tr>`).join('')||'<tr><td colspan="4">Sin pagos registrados.</td></tr>'}</tbody></table></div>
+    <h3>Comprobantes de compra</h3><div class="table-wrap"><table class="data-table"><thead><tr><th>Fecha</th><th>Tipo</th><th>Número</th><th>Importe</th><th>Pagado</th><th>Saldo</th><th></th></tr></thead><tbody>${L.purchaseRows.map(c=>`<tr><td>${isOpeningBalance(c)?'31/12/2026':dateAR(c.fecha)}</td><td>${esc(documentLabel(c,'supplier'))}</td><td>${isOpeningBalance(c)?'—':esc(c.numero_documento||'—')}</td><td>${money(c.total)}</td><td>${money(c.pagado)}</td><td><b>${money(c.saldo)}</b></td><td>${isOpeningBalance(c)?'—':`<button class="action-btn" data-edit-purchase="${c.id}">Editar</button>`}</td></tr>`).join('')||'<tr><td colspan="7">Sin compras cargadas.</td></tr>'}</tbody></table></div>
+    <h3 style="margin-top:22px">Pagos realizados</h3><div class="table-wrap"><table class="data-table"><thead><tr><th>Fecha</th><th>Medio</th><th>Referencia</th><th>Importe</th><th></th></tr></thead><tbody>${L.payments.map(p=>`<tr><td>${dateAR(p.fecha)}</td><td>${esc(p.medio||'—')}</td><td>${esc(p.referencia||'—')}</td><td>${money(p.importe)}</td><td><button class="action-btn" data-edit-payment="${p.id}">Editar</button></td></tr>`).join('')||'<tr><td colspan="5">Sin pagos registrados.</td></tr>'}</tbody></table></div>
     <p class="inline-note">Los pagos se imputan automáticamente a las compras más antiguas primero. Los excedentes quedan como saldo a favor sin imputar.</p></div>`;
     $('backSuppliers').onclick=()=>renderSuppliers();
     $('addSupplierPayment').onclick=()=>supplierPaymentForm(L.provider);
     $('addSupplierOpening').onclick=()=>openingBalanceForm('supplier',L.provider);
     $('supplierPDF').onclick=()=>generateSupplierPDF(L);
+    document.querySelectorAll('[data-edit-payment]').forEach(b=>b.onclick=()=>editSupplierPaymentForm(L.provider,L.payments.find(p=>p.id===b.dataset.editPayment)));
+    document.querySelectorAll('[data-edit-purchase]').forEach(b=>b.onclick=()=>editPurchaseForm(b.dataset.editPurchase));
   }catch(e){showError('supplierLedgerArea',e);}
 }
 function supplierPaymentForm(provider){
   const wrap=document.createElement('div');wrap.className='modal-back';
   wrap.innerHTML=`<div class="modal-card"><div class="modal-head"><h2>Registrar pago · ${esc(provider.nombre)}</h2><button class="modal-close" type="button">Cerrar</button></div><form id="supplierPaymentForm" class="form-grid">
-  <label>Fecha *<input type="date" name="fecha" required value="${new Date().toISOString().slice(0,10)}"></label>
+  <label>Fecha *<input type="date" name="fecha" required value="2027-01-01" min="2027-01-01"></label>
   <label>Importe *<input type="number" name="importe" min="0.01" step="0.01" required></label>
   <label>Medio de pago<input name="medio" placeholder="Efectivo, transferencia..."></label>
   <label>Cuenta de salida *<select name="cuenta" required><option value="Efectivo">Efectivo</option><option value="Bancos">Bancos</option></select></label>
@@ -346,6 +348,46 @@ function supplierPaymentForm(provider){
     }
   };
 }
+async function editSupplierPaymentForm(provider,payment){
+  if(!payment)return;
+  const wrap=document.createElement('div');wrap.className='modal-back';
+  wrap.innerHTML=`<div class="modal-card"><div class="modal-head"><h2>Editar pago · ${esc(provider.nombre)}</h2><button class="modal-close" type="button">Cerrar</button></div><form id="editSupplierPaymentForm" class="form-grid">
+  <label>Fecha *<input type="date" name="fecha" required value="${payment.fecha||'2027-01-01'}"></label>
+  <label>Importe *<input type="number" name="importe" min="0.01" step="0.01" required value="${Number(payment.importe||0)}"></label>
+  <label>Medio de pago<input name="medio" value="${esc(payment.medio||'')}"></label>
+  <label>Cuenta de salida *<select name="cuenta" required><option value="Efectivo" ${payment.cuenta==='Efectivo'?'selected':''}>Efectivo</option><option value="Bancos" ${payment.cuenta==='Bancos'?'selected':''}>Bancos</option></select></label>
+  <label>Referencia<input name="referencia" value="${esc(payment.referencia||'')}"></label>
+  <label style="grid-column:1/-1">Observaciones<textarea name="observaciones">${esc(payment.observaciones||'')}</textarea></label>
+  <div class="inline-note" style="grid-column:1/-1">Al guardar, el sistema volverá a imputar el pago automáticamente a las deudas más antiguas.</div>
+  <div style="grid-column:1/-1;display:flex;justify-content:flex-end;gap:8px"><button type="button" class="action-btn cancel">Cancelar</button><button class="primary" type="submit">Guardar cambios</button></div><div id="editPaymentError" class="error" style="grid-column:1/-1"></div></form></div>`;
+  document.body.appendChild(wrap);const close=()=>wrap.remove();wrap.querySelector('.modal-close').onclick=close;wrap.querySelector('.cancel').onclick=close;
+  wrap.querySelector('form').onsubmit=async e=>{
+    e.preventDefault();const err=wrap.querySelector('#editPaymentError'),btn=e.submitter;btn.disabled=true;
+    try{
+      const f=new FormData(e.target),amount=Number(f.get('importe'));if(!(amount>0))throw new Error('El importe debe ser mayor que cero.');
+      const payload={fecha:f.get('fecha'),importe:amount,medio:f.get('medio')||null,cuenta:f.get('cuenta'),referencia:f.get('referencia')||null,observaciones:f.get('observaciones')||null};
+      const {error:u}=await db.from('pagos_proveedores').update(payload).eq('id',payment.id);if(u)throw u;
+      const {error:d1}=await db.from('imputaciones_pagos_proveedores').delete().eq('pago_proveedor_id',payment.id);if(d1)throw d1;
+      const {error:d2}=await db.from('imputaciones_saldos_iniciales_pagos').delete().eq('pago_proveedor_id',payment.id);if(d2)throw d2;
+      const {error:rpc}=await db.rpc('aplicar_pago_proveedor_fifo',{p_pago_proveedor_id:payment.id});if(rpc)throw new Error('El pago se actualizó, pero no se pudo recalcular la imputación: '+rpc.message);
+      close();await showSupplierAccount(provider.id);
+    }catch(ex){err.textContent='No se pudieron guardar los cambios: '+ex.message;btn.disabled=false;}
+  };
+}
+
+async function editPurchaseForm(id){
+  const {data:row,error}=await db.from('compras').select('*').eq('id',id).single();if(error){alert('No se pudo cargar la compra: '+error.message);return;}
+  const wrap=document.createElement('div');wrap.className='modal-back';
+  wrap.innerHTML=`<div class="modal-card"><div class="modal-head"><h2>Editar compra / factura</h2><button class="modal-close" type="button">Cerrar</button></div><form class="form-grid" id="editPurchaseForm">
+  <label>Tipo *<select name="tipo_documento"><option value="factura" ${row.tipo_documento==='factura'?'selected':''}>Factura</option><option value="remito" ${row.tipo_documento==='remito'?'selected':''}>Remito</option><option value="otro" ${row.tipo_documento==='otro'?'selected':''}>Otro</option></select></label>
+  <label>Número *<input name="numero_documento" required value="${esc(row.numero_documento||'')}"></label><label>Fecha *<input type="date" name="fecha" required value="${row.fecha||''}"></label><label>Vencimiento<input type="date" name="vencimiento" value="${row.vencimiento||''}"></label>
+  <label>Importe *<input type="number" name="total" min="0.01" step="0.01" required value="${Number(row.total||0)}"></label><label>Estado<select name="estado"><option ${row.estado==='Pendiente'?'selected':''}>Pendiente</option><option ${row.estado==='Pagado'?'selected':''}>Pagado</option><option ${row.estado==='Anulado'?'selected':''}>Anulado</option></select></label>
+  <label style="grid-column:1/-1">Descripción<textarea name="descripcion">${esc(row.descripcion||'')}</textarea></label><label style="grid-column:1/-1">Observaciones<textarea name="observaciones">${esc(row.observaciones||'')}</textarea></label>
+  <div style="grid-column:1/-1;display:flex;justify-content:flex-end;gap:8px"><button type="button" class="action-btn cancel">Cancelar</button><button class="primary">Guardar cambios</button></div><div class="error" id="editPurchaseError" style="grid-column:1/-1"></div></form></div>`;
+  document.body.appendChild(wrap);const close=()=>wrap.remove();wrap.querySelector('.modal-close').onclick=close;wrap.querySelector('.cancel').onclick=close;
+  wrap.querySelector('form').onsubmit=async e=>{e.preventDefault();const f=new FormData(e.target),err=wrap.querySelector('#editPurchaseError'),btn=e.submitter;btn.disabled=true;try{const total=Number(f.get('total'));if(!(total>0))throw new Error('El importe debe ser mayor que cero.');const {error:u}=await db.from('compras').update({tipo_documento:f.get('tipo_documento'),numero_documento:f.get('numero_documento').trim(),fecha:f.get('fecha'),vencimiento:f.get('vencimiento')||null,total,estado:f.get('estado'),descripcion:f.get('descripcion').trim()||null,observaciones:f.get('observaciones').trim()||null}).eq('id',id);if(u)throw u;close();await showSupplierAccount(row.proveedor_id);}catch(ex){err.textContent=ex.message;btn.disabled=false;}};
+}
+
 function generateSupplierPDF(L){
   const d=pdfDoc('Estado de cuenta de proveedor');
   d.setFontSize(11);d.text('Proveedor: '+(L.provider.nombre||''),14,32);
@@ -381,7 +423,8 @@ function drawPurchaseRows(filter){
   const f=(filter||'').toLowerCase();
   const supplierName=id=>suppliersCache.find(p=>p.id===id)?.nombre||'Proveedor';
   const rows=purchasesCache.filter(c=>[supplierName(c.proveedor_id),c.tipo_documento,c.numero_documento,c.descripcion].some(x=>String(x||'').toLowerCase().includes(f)));
-  $('purchaseArea').innerHTML=rows.length?`<div class="table-wrap"><table class="data-table"><thead><tr><th>Fecha</th><th>Proveedor</th><th>Tipo</th><th>Número</th><th>Vencimiento</th><th>Importe</th><th>Estado</th></tr></thead><tbody>${rows.map(c=>`<tr><td>${isOpeningBalance(c)?'31/12/2026':dateAR(c.fecha)}</td><td><b>${esc(supplierName(c.proveedor_id))}</b></td><td>${esc(documentLabel(c,'supplier'))}</td><td>${isOpeningBalance(c)?'—':esc(c.numero_documento||'—')}</td><td>${dateAR(c.vencimiento)}</td><td>${money(c.total)}</td><td>${esc(c.estado||'Pendiente')}</td></tr>`).join('')}</tbody></table></div>`:`<div class="empty"><b>No hay compras cargadas</b>Usá “Nueva compra” para registrar la primera.</div>`;
+  $('purchaseArea').innerHTML=rows.length?`<div class="table-wrap"><table class="data-table"><thead><tr><th>Fecha</th><th>Proveedor</th><th>Tipo</th><th>Número</th><th>Vencimiento</th><th>Importe</th><th>Estado</th><th></th></tr></thead><tbody>${rows.map(c=>`<tr><td>${isOpeningBalance(c)?'31/12/2026':dateAR(c.fecha)}</td><td><b>${esc(supplierName(c.proveedor_id))}</b></td><td>${esc(documentLabel(c,'supplier'))}</td><td>${isOpeningBalance(c)?'—':esc(c.numero_documento||'—')}</td><td>${dateAR(c.vencimiento)}</td><td>${money(c.total)}</td><td>${esc(c.estado||'Pendiente')}</td><td><button class="action-btn" data-edit-purchase-list="${c.id}">Editar</button></td></tr>`).join('')}</tbody></table></div>`:`<div class="empty"><b>No hay compras cargadas</b>Usá “Nueva compra” para registrar la primera.</div>`;
+  $('purchaseArea').querySelectorAll('[data-edit-purchase-list]').forEach(b=>b.onclick=()=>editPurchaseForm(b.dataset.editPurchaseList));
 }
 async function purchaseForm(){
   try{
@@ -390,13 +433,13 @@ async function purchaseForm(){
     suppliersCache=data||[];
   }catch(e){alert('No se pudieron cargar los proveedores: '+e.message);return;}
   if(!suppliersCache.length){alert('Primero cargá un proveedor activo en la sección Proveedores.');return;}
-  const today=new Date().toISOString().slice(0,10);
+  const today='2027-01-01';
   const wrap=document.createElement('div');wrap.className='modal-back';
   wrap.innerHTML=`<div class="modal-card"><div class="modal-head"><h2>Nueva compra</h2><button class="modal-close" type="button">Cerrar</button></div><form id="purchaseForm" class="form-grid">
   <label style="grid-column:1/-1">Proveedor *<select name="proveedor_id" required><option value="">Seleccionar proveedor...</option>${suppliersCache.map(p=>`<option value="${p.id}">${esc(p.nombre)}</option>`).join('')}</select></label>
   <label>Tipo de comprobante *<select name="tipo_documento" required><option value="factura">Factura</option><option value="remito">Remito</option><option value="otro">Otro</option></select></label>
   <label>Número de comprobante *<input name="numero_documento" required maxlength="80"></label>
-  <label>Fecha *<input type="date" name="fecha" required value="${today}"></label>
+  <label>Fecha *<input type="date" name="fecha" required value="${today}" min="2027-01-01"></label>
   <label>Vencimiento<input type="date" name="vencimiento"></label>
   <label>Importe total *<input type="number" name="total" min="0.01" step="0.01" required placeholder="0,00"></label>
   <label>Estado<select name="estado"><option value="Pendiente">Pendiente</option><option value="Pagado">Pagado</option><option value="Anulado">Anulado</option></select></label>
@@ -434,18 +477,19 @@ function drawSalesRows(filter){
   const f=(filter||'').toLowerCase();
   const clientName=id=>clientsCache.find(c=>c.id===id)?.nombre||'Cliente';
   const rows=salesCache.filter(s=>[clientName(s.cliente_id),s.tipo_documento,s.numero_documento,s.descripcion].some(x=>String(x||'').toLowerCase().includes(f)));
-  $('salesArea').innerHTML=rows.length?`<div class="table-wrap"><table class="data-table"><thead><tr><th>Fecha</th><th>Cliente</th><th>Tipo</th><th>Número</th><th>Vencimiento</th><th>Importe</th><th>Estado</th><th></th></tr></thead><tbody>${rows.map(s=>`<tr><td>${isOpeningBalance(s)?'31/12/2026':dateAR(s.fecha)}</td><td><b>${esc(clientName(s.cliente_id))}</b></td><td>${esc(documentLabel(s,'client'))}</td><td>${isOpeningBalance(s)?'—':esc(s.numero_documento||'—')}</td><td>${dateAR(s.vencimiento)}</td><td>${money(s.total)}</td><td>${esc(s.estado||'Pendiente')}</td><td><button class="action-btn" data-sale-client="${s.cliente_id}">Cuenta</button></td></tr>`).join('')}</tbody></table></div>`:`<div class="empty"><b>No hay comprobantes cargados</b>Usá “Nueva venta” para registrar la primera Factura C o remito.</div>`;
+  $('salesArea').innerHTML=rows.length?`<div class="table-wrap"><table class="data-table"><thead><tr><th>Fecha</th><th>Cliente</th><th>Tipo</th><th>Número</th><th>Vencimiento</th><th>Importe</th><th>Estado</th><th></th><th></th></tr></thead><tbody>${rows.map(s=>`<tr><td>${isOpeningBalance(s)?'31/12/2026':dateAR(s.fecha)}</td><td><b>${esc(clientName(s.cliente_id))}</b></td><td>${esc(documentLabel(s,'client'))}</td><td>${isOpeningBalance(s)?'—':esc(s.numero_documento||'—')}</td><td>${dateAR(s.vencimiento)}</td><td>${money(s.total)}</td><td>${esc(s.estado||'Pendiente')}</td><td><button class="action-btn" data-sale-client="${s.cliente_id}">Cuenta</button></td><td><button class="action-btn" data-edit-sale="${s.id}">Editar</button></td></tr>`).join('')}</tbody></table></div>`:`<div class="empty"><b>No hay comprobantes cargados</b>Usá “Nueva venta” para registrar la primera Factura C o remito.</div>`;
   $('salesArea').querySelectorAll('[data-sale-client]').forEach(b=>b.onclick=()=>showClientAccount(b.dataset.saleClient));
+  $('salesArea').querySelectorAll('[data-edit-sale]').forEach(b=>b.onclick=()=>editSaleForm(b.dataset.editSale));
 }
 async function saleForm(){
   if(!clientsCache.length){try{const {data,error}=await db.from('clientes').select('id,nombre').order('nombre');if(error)throw error;clientsCache=data||[];}catch(e){alert('No se pudieron cargar los clientes: '+e.message);return;}}
   if(!clientsCache.length){alert('Primero tenés que cargar un cliente en la sección Clientes.');return;}
-  const today=new Date().toISOString().slice(0,10);
+  const today='2027-01-01';
   const wrap=document.createElement('div');wrap.className='modal-back';wrap.innerHTML=`<div class="modal-card"><div class="modal-head"><h2>Nueva venta / comprobante</h2><button class="modal-close" type="button">Cerrar</button></div><form id="saleForm" class="form-grid">
   <label style="grid-column:1/-1">Cliente *<select name="cliente_id" required><option value="">Seleccionar cliente...</option>${clientsCache.map(c=>`<option value="${c.id}">${esc(c.nombre)}</option>`).join('')}</select></label>
   <label>Tipo de comprobante *<select name="tipo_documento" required><option value="factura">Factura C</option><option value="remito">Remito</option></select></label>
   <label>Número de comprobante *<input name="numero_documento" required maxlength="80" placeholder="Ej. 0001-00001234"></label>
-  <label>Fecha *<input type="date" name="fecha" required value="${today}"></label>
+  <label>Fecha *<input type="date" name="fecha" required value="${today}" min="2027-01-01"></label>
   <label>Vencimiento<input type="date" name="vencimiento"></label>
   <label>Importe total *<input type="number" name="total" min="0.01" step="0.01" required placeholder="0,00"></label>
   <label>Estado<select name="estado"><option value="Pendiente">Pendiente</option><option value="Pagado">Pagado</option><option value="Anulado">Anulado</option></select></label>
@@ -460,6 +504,16 @@ async function saleForm(){
     if(error){wrap.querySelector('#saleFormError').textContent='No se pudo guardar: '+error.message;return;}
     close();await renderSales();await loadDashboard();
   };
+}
+
+async function editSaleForm(id){
+  const {data:row,error}=await db.from('ventas').select('*').eq('id',id).single();if(error){alert('No se pudo cargar el comprobante: '+error.message);return;}
+  const wrap=document.createElement('div');wrap.className='modal-back';wrap.innerHTML=`<div class="modal-card"><div class="modal-head"><h2>Editar factura / remito</h2><button class="modal-close" type="button">Cerrar</button></div><form class="form-grid" id="editSaleForm">
+  <label>Tipo *<select name="tipo_documento"><option value="factura" ${row.tipo_documento==='factura'?'selected':''}>Factura C</option><option value="remito" ${row.tipo_documento==='remito'?'selected':''}>Remito</option></select></label><label>Número *<input name="numero_documento" required value="${esc(row.numero_documento||'')}"></label>
+  <label>Fecha *<input type="date" name="fecha" required value="${row.fecha||''}"></label><label>Vencimiento<input type="date" name="vencimiento" value="${row.vencimiento||''}"></label><label>Importe *<input type="number" name="total" min="0.01" step="0.01" required value="${Number(row.total||0)}"></label><label>Estado<select name="estado"><option ${row.estado==='Pendiente'?'selected':''}>Pendiente</option><option ${row.estado==='Pagado'?'selected':''}>Pagado</option><option ${row.estado==='Anulado'?'selected':''}>Anulado</option></select></label>
+  <label style="grid-column:1/-1">Descripción<textarea name="descripcion">${esc(row.descripcion||'')}</textarea></label><label style="grid-column:1/-1">Observaciones<textarea name="observaciones">${esc(row.observaciones||'')}</textarea></label><div style="grid-column:1/-1;display:flex;justify-content:flex-end;gap:8px"><button type="button" class="action-btn cancel">Cancelar</button><button class="primary">Guardar cambios</button></div><div class="error" id="editSaleError" style="grid-column:1/-1"></div></form></div>`;
+  document.body.appendChild(wrap);const close=()=>wrap.remove();wrap.querySelector('.modal-close').onclick=close;wrap.querySelector('.cancel').onclick=close;
+  wrap.querySelector('form').onsubmit=async e=>{e.preventDefault();const f=new FormData(e.target),err=wrap.querySelector('#editSaleError'),btn=e.submitter;btn.disabled=true;try{const total=Number(f.get('total'));if(!(total>0))throw new Error('El importe debe ser mayor que cero.');const {error:u}=await db.from('ventas').update({tipo_documento:f.get('tipo_documento'),numero_documento:f.get('numero_documento').trim(),fecha:f.get('fecha'),vencimiento:f.get('vencimiento')||null,total,estado:f.get('estado'),descripcion:f.get('descripcion').trim()||null,observaciones:f.get('observaciones').trim()||null}).eq('id',id);if(u)throw u;close();await showClientAccount(row.cliente_id);}catch(ex){err.textContent=ex.message;btn.disabled=false;}};
 }
 
 async function loadClientLedger(id){
@@ -497,7 +551,7 @@ async function showClientAccount(id){
 }
 function receiptForm(client){
   const wrap=document.createElement('div');wrap.className='modal-back';wrap.innerHTML=`<div class="modal-card"><div class="modal-head"><h2>Registrar cobro · ${esc(client.nombre)}</h2><button class="modal-close">Cerrar</button></div><form id="receiptForm" class="form-grid">
-  <label>Fecha *<input type="date" name="fecha" required value="${new Date().toISOString().slice(0,10)}"></label>
+  <label>Fecha *<input type="date" name="fecha" required value="2027-01-01" min="2027-01-01"></label>
   <label>Importe *<input type="number" name="importe" min="0.01" step="0.01" required></label>
   <label>Medio de pago<input name="medio" placeholder="Efectivo, transferencia..."></label>
   <label>Cuenta de ingreso *<select name="cuenta" required><option value="Efectivo">Efectivo</option><option value="Bancos">Bancos</option></select></label>
