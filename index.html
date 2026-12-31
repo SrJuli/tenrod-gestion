@@ -250,7 +250,7 @@ function supplierForm(p={}){
 }
 
 const OPENING_BALANCE_MARKER='SALDO-INICIAL-2027';
-function isOpeningBalance(row){return row?.numero_documento===OPENING_BALANCE_MARKER;}
+function isOpeningBalance(row){return row?.is_opening_balance===true||row?.numero_documento===OPENING_BALANCE_MARKER;}
 function documentLabel(row,kind='client'){
   if(isOpeningBalance(row))return 'Saldo inicial 2027';
   if(kind==='client')return row.tipo_documento==='factura'?'Factura C':row.tipo_documento==='remito'?'Remito':row.tipo_documento||'—';
@@ -258,20 +258,19 @@ function documentLabel(row,kind='client'){
 }
 async function openingBalanceForm(kind,entity){
   const isClient=kind==='client';
-  const table=isClient?'ventas':'compras';
+  const table=isClient?'saldos_iniciales_clientes':'saldos_iniciales_proveedores';
   const foreignKey=isClient?'cliente_id':'proveedor_id';
-  const label=isClient?'cliente':'proveedor';
   const wrap=document.createElement('div');wrap.className='modal-back';
-  wrap.innerHTML=`<div class="modal-card"><div class="modal-head"><h2>Saldo inicial 2027 · ${esc(entity.nombre)}</h2><button class="modal-close" type="button">Cerrar</button></div><p class="muted">Ingresá la deuda que tenía ${isClient?'este cliente con TEN ROD':'TEN ROD con este proveedor'} al 31/12/2026. Se incorporará a la cuenta corriente y los cobros/pagos de 2027 la cancelarán primero.</p><form id="openingBalanceForm" class="form-grid"><label style="grid-column:1/-1">Saldo pendiente al 31/12/2026 *<input name="importe" type="number" min="0.01" step="0.01" required placeholder="0,00"></label><label style="grid-column:1/-1">Observaciones (opcional)<textarea name="observaciones" placeholder="Detalle o referencia del saldo"></textarea></label><div style="grid-column:1/-1;display:flex;justify-content:flex-end;gap:8px"><button type="button" class="action-btn cancel">Cancelar</button><button class="primary" type="submit">Guardar saldo inicial</button></div><div id="openingBalanceError" class="error" style="grid-column:1/-1"></div></form></div>`;
+  wrap.innerHTML=`<div class="modal-card"><div class="modal-head"><h2>Saldo inicial 2027 · ${esc(entity.nombre)}</h2><button class="modal-close" type="button">Cerrar</button></div><p class="muted">Ingresá la deuda que tenía ${isClient?'este cliente con TEN ROD':'TEN ROD con este proveedor'} al 31/12/2026. Se guardará por separado de las ventas y compras. Los cobros/pagos desde 2027 la cancelarán primero.</p><form id="openingBalanceForm" class="form-grid"><label style="grid-column:1/-1">Saldo pendiente al 31/12/2026 *<input name="importe" type="number" min="0.01" step="0.01" required placeholder="0,00"></label><label style="grid-column:1/-1">Observaciones (opcional)<textarea name="observaciones" placeholder="Detalle o referencia del saldo"></textarea></label><div style="grid-column:1/-1;display:flex;justify-content:flex-end;gap:8px"><button type="button" class="action-btn cancel">Cancelar</button><button class="primary" type="submit">Guardar saldo inicial</button></div><div id="openingBalanceError" class="error" style="grid-column:1/-1"></div></form></div>`;
   document.body.appendChild(wrap);const close=()=>wrap.remove();wrap.querySelector('.modal-close').onclick=close;wrap.querySelector('.cancel').onclick=close;
   wrap.querySelector('#openingBalanceForm').onsubmit=async e=>{
     e.preventDefault();const box=wrap.querySelector('#openingBalanceError');const btn=e.submitter||wrap.querySelector('button.primary');btn.disabled=true;
     try{
       const {data:{user},error:userError}=await db.auth.getUser();if(userError)throw userError;if(!user?.id)throw new Error('La sesión no está activa.');
-      const {data:existing,error:checkError}=await db.from(table).select('id').eq(foreignKey,entity.id).eq('numero_documento',OPENING_BALANCE_MARKER).limit(1);
-      if(checkError)throw checkError;if(existing?.length)throw new Error('Ya existe un saldo inicial para este registro. Si necesitás corregirlo, contactanos antes de modificarlo.');
+      const {data:existing,error:checkError}=await db.from(table).select('id').eq(foreignKey,entity.id).limit(1);
+      if(checkError)throw checkError;if(existing?.length)throw new Error('Ya existe un saldo inicial para este registro. No lo cargues nuevamente.');
       const f=new FormData(e.target),amount=Number(f.get('importe'));if(!(amount>0))throw new Error('El importe debe ser mayor que cero.');
-      const payload={ [foreignKey]:entity.id,tipo_documento:'otro',numero_documento:OPENING_BALANCE_MARKER,fecha:'1900-01-01',vencimiento:null,descripcion:'Saldo inicial al 31/12/2026',total:amount,estado:'Pendiente',observaciones:f.get('observaciones')?.trim()||'Saldo inicial 2027',usuario_id:user.id };
+      const payload={[foreignKey]:entity.id,fecha:'2026-12-31',importe:amount,observaciones:f.get('observaciones')?.trim()||null,usuario_id:user.id};
       const {error}=await db.from(table).insert(payload);if(error)throw error;
       close();if(isClient)await showClientAccount(entity.id);else await showSupplierAccount(entity.id);
     }catch(err){box.textContent='No se pudo guardar: '+err.message;btn.disabled=false;}
@@ -279,21 +278,24 @@ async function openingBalanceForm(kind,entity){
 }
 
 async function loadSupplierLedger(id){
-  const [{data:provider,error:e1},{data:purchases,error:e2},{data:payments,error:e3},{data:allocations,error:e4}]=await Promise.all([
+  const [{data:provider,error:e1},{data:purchases,error:e2},{data:payments,error:e3},{data:allocations,error:e4},{data:opening,error:e5},{data:openingAlloc,error:e6}]=await Promise.all([
     db.from('proveedores').select('*').eq('id',id).single(),
     db.from('compras').select('*').eq('proveedor_id',id).order('fecha',{ascending:true}),
     db.from('pagos_proveedores').select('*').eq('proveedor_id',id).order('fecha',{ascending:true}),
-    db.from('imputaciones_pagos_proveedores').select('*')
+    db.from('imputaciones_pagos_proveedores').select('*'),
+    db.from('saldos_iniciales_proveedores').select('*').eq('proveedor_id',id).maybeSingle(),
+    db.from('imputaciones_saldos_iniciales_pagos').select('*')
   ]);
-  if(e1||e2||e3||e4)throw e1||e2||e3||e4;
-  const paidByPurchase={};
-  (allocations||[]).forEach(a=>{paidByPurchase[a.compra_id]=(paidByPurchase[a.compra_id]||0)+Number(a.importe||0);});
+  if(e1||e2||e3||e4||e5||e6)throw e1||e2||e3||e4||e5||e6;
+  const paidByPurchase={};(allocations||[]).forEach(a=>{paidByPurchase[a.compra_id]=(paidByPurchase[a.compra_id]||0)+Number(a.importe||0);});
   const purchaseRows=(purchases||[]).map(c=>({...c,pagado:paidByPurchase[c.id]||0,saldo:Math.max(0,Number(c.total||0)-(paidByPurchase[c.id]||0))}));
+  if(opening){const paid=(openingAlloc||[]).filter(a=>a.saldo_inicial_id===opening.id).reduce((sum,a)=>sum+Number(a.importe||0),0);purchaseRows.unshift({id:opening.id,is_opening_balance:true,numero_documento:OPENING_BALANCE_MARKER,fecha:'2026-12-31',total:Number(opening.importe||0),pagado:paid,saldo:Math.max(0,Number(opening.importe||0)-paid),estado:'Pendiente',observaciones:opening.observaciones});}
   const totalPurchases=purchaseRows.filter(c=>c.estado!=='Anulado').reduce((a,c)=>a+Number(c.total||0),0);
   const totalPaid=(payments||[]).reduce((a,p)=>a+Number(p.importe||0),0);
   const balance=purchaseRows.filter(c=>c.estado!=='Anulado').reduce((a,c)=>a+c.saldo,0);
   return {provider,purchaseRows,payments:payments||[],totalPurchases,totalPaid,balance};
 }
+
 async function showSupplierAccount(id){
   activeSupplierId=id;
   pageShell('Cuenta corriente','Detalle de compras y pagos del proveedor.',`<div id="supplierLedgerArea"><div class="empty">Cargando cuenta corriente...</div></div>`);
@@ -460,20 +462,24 @@ async function saleForm(){
 }
 
 async function loadClientLedger(id){
-  const [{data:client,error:e1},{data:sales,error:e2},{data:receipts,error:e3},{data:alloc,error:e4}]=await Promise.all([
+  const [{data:client,error:e1},{data:sales,error:e2},{data:receipts,error:e3},{data:alloc,error:e4},{data:opening,error:e5},{data:openingAlloc,error:e6}]=await Promise.all([
     db.from('clientes').select('*').eq('id',id).single(),
     db.from('ventas').select('*').eq('cliente_id',id).order('fecha',{ascending:true}),
     db.from('cobros').select('*').eq('cliente_id',id).order('fecha',{ascending:true}),
-    db.from('imputaciones_cobros').select('*')
+    db.from('imputaciones_cobros').select('*'),
+    db.from('saldos_iniciales_clientes').select('*').eq('cliente_id',id).maybeSingle(),
+    db.from('imputaciones_saldos_iniciales_cobros').select('*')
   ]);
-  if(e1||e2||e3||e4)throw e1||e2||e3||e4;
+  if(e1||e2||e3||e4||e5||e6)throw e1||e2||e3||e4||e5||e6;
   const mySales=sales||[],myReceipts=receipts||[],allocations=alloc||[];
   const paidBySale={};allocations.forEach(a=>{paidBySale[a.venta_id]=(paidBySale[a.venta_id]||0)+Number(a.importe||0);});
   const saleRows=mySales.map(s=>({...s,pagado:paidBySale[s.id]||0,saldo:Math.max(0,Number(s.total||0)-(paidBySale[s.id]||0))}));
+  if(opening){const paid=(openingAlloc||[]).filter(a=>a.saldo_inicial_id===opening.id).reduce((sum,a)=>sum+Number(a.importe||0),0);saleRows.unshift({id:opening.id,is_opening_balance:true,numero_documento:OPENING_BALANCE_MARKER,fecha:'2026-12-31',total:Number(opening.importe||0),pagado:paid,saldo:Math.max(0,Number(opening.importe||0)-paid),estado:'Pendiente',observaciones:opening.observaciones});}
   const totalSales=saleRows.reduce((a,s)=>a+Number(s.total||0),0);
   const totalPaid=myReceipts.reduce((a,r)=>a+Number(r.importe||0),0);
   return {client,saleRows,receipts:myReceipts,totalSales,totalPaid,balance:saleRows.reduce((a,s)=>a+s.saldo,0)};
 }
+
 async function showClientAccount(id){
   activeClientId=id;pageShell('Cuenta corriente','Detalle de comprobantes y pagos del cliente.',`<div id="ledgerArea"><div class="empty">Cargando cuenta corriente...</div></div>`);
   try{
@@ -647,17 +653,22 @@ async function generateSupplierGeneralPDF(){
     if(e1)throw e1;
     const {data:purchases,error:e2}=await db.from('compras').select('*').order('fecha',{ascending:true});
     if(e2)throw e2;
-    const {data:allocations,error:e3}=await db.from('imputaciones_pagos_proveedores').select('*');
-    if(e3)throw e3;
-    const paid={};
-    (allocations||[]).forEach(a=>{paid[a.compra_id]=(paid[a.compra_id]||0)+Number(a.importe||0);});
+    const [{data:allocations,error:e3},{data:openings,error:e4},{data:openingAlloc,error:e5}]=await Promise.all([
+      db.from('imputaciones_pagos_proveedores').select('*'),
+      db.from('saldos_iniciales_proveedores').select('*'),
+      db.from('imputaciones_saldos_iniciales_pagos').select('*')
+    ]);
+    if(e3||e4||e5)throw e3||e4||e5;
+    const paid={};(allocations||[]).forEach(a=>{paid[a.compra_id]=(paid[a.compra_id]||0)+Number(a.importe||0);});
+    const openingPaid={};(openingAlloc||[]).forEach(a=>{openingPaid[a.saldo_inicial_id]=(openingPaid[a.saldo_inicial_id]||0)+Number(a.importe||0);});
     const d=pdfDoc('Reporte general de deudas con proveedores');
     let y=30,total=0,count=0;
     for(const p of providers||[]){
       const rows=(purchases||[])
         .filter(c=>c.proveedor_id===p.id&&c.estado!=='Anulado')
-        .map(c=>({...c,pagado:paid[c.id]||0,saldo:Math.max(0,Number(c.total||0)-(paid[c.id]||0))}))
-        .filter(c=>c.saldo>0);
+        .map(c=>({...c,pagado:paid[c.id]||0,saldo:Math.max(0,Number(c.total||0)-(paid[c.id]||0))}));
+      (openings||[]).filter(o=>o.proveedor_id===p.id).forEach(o=>{const paidOpen=openingPaid[o.id]||0;rows.unshift({id:o.id,is_opening_balance:true,numero_documento:OPENING_BALANCE_MARKER,fecha:'2026-12-31',total:Number(o.importe||0),pagado:paidOpen,saldo:Math.max(0,Number(o.importe||0)-paidOpen),estado:'Pendiente'});});
+      rows.splice(0,rows.length,...rows.filter(c=>c.saldo>0));
       if(!rows.length)continue;
       count++;
       const subtotal=rows.reduce((sum,c)=>sum+c.saldo,0);
@@ -752,10 +763,17 @@ async function generateGeneralPDF(){
   try{
     const {data:clients,error:e1}=await db.from('clientes').select('*').order('nombre');if(e1)throw e1;
     const {data:sales,error:e2}=await db.from('ventas').select('*').order('fecha',{ascending:true});if(e2)throw e2;
-    const {data:alloc,error:e3}=await db.from('imputaciones_cobros').select('*');if(e3)throw e3;
+    const [{data:alloc,error:e3},{data:openings,error:e4},{data:openingAlloc,error:e5}]=await Promise.all([
+      db.from('imputaciones_cobros').select('*'),
+      db.from('saldos_iniciales_clientes').select('*'),
+      db.from('imputaciones_saldos_iniciales_cobros').select('*')
+    ]);if(e3||e4||e5)throw e3||e4||e5;
     const paid={};(alloc||[]).forEach(a=>paid[a.venta_id]=(paid[a.venta_id]||0)+Number(a.importe||0));
+    const openingPaid={};(openingAlloc||[]).forEach(a=>openingPaid[a.saldo_inicial_id]=(openingPaid[a.saldo_inicial_id]||0)+Number(a.importe||0));
     const d=pdfDoc('Reporte general de cobranzas');let y=30,total=0,count=0;
-    for(const c of clients||[]){const rows=(sales||[]).filter(s=>s.cliente_id===c.id).map(s=>({...s,saldo:Math.max(0,Number(s.total||0)-(paid[s.id]||0))})).filter(s=>s.saldo>0);
+    for(const c of clients||[]){const rows=(sales||[]).filter(s=>s.cliente_id===c.id).map(s=>({...s,saldo:Math.max(0,Number(s.total||0)-(paid[s.id]||0))}));
+      (openings||[]).filter(o=>o.cliente_id===c.id).forEach(o=>{const paidOpen=openingPaid[o.id]||0;rows.unshift({id:o.id,is_opening_balance:true,numero_documento:OPENING_BALANCE_MARKER,fecha:'2026-12-31',total:Number(o.importe||0),pagado:paidOpen,saldo:Math.max(0,Number(o.importe||0)-paidOpen),estado:'Pendiente'});});
+      rows.splice(0,rows.length,...rows.filter(s=>s.saldo>0));
       if(!rows.length)continue;count++;const sub=rows.reduce((a,s)=>a+s.saldo,0);total+=sub;
       if(y>255){d.addPage();y=18;}d.setFont('helvetica','bold');d.setFontSize(10);d.text((c.nombre||'Cliente')+' · Pendiente '+money(sub),14,y);y+=3;
       d.autoTable({startY:y,head:[['Fecha','Tipo','Número','Importe original','Saldo pendiente']],body:rows.map(s=>[isOpeningBalance(s)?'Saldo inicial 2027':dateAR(s.fecha),documentLabel(s,'client'),isOpeningBalance(s)?'—':(s.numero_documento||''),money(s.total),money(s.saldo)]),styles:{fontSize:7},headStyles:{fillColor:[34,51,79]},margin:{left:14,right:14}});
